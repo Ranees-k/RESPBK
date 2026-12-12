@@ -61,6 +61,59 @@ export const serviceSchema = z.object({
   category: z.string().trim().max(40).optional().default(""),
 });
 
+const resourceFieldSchema = z.object({
+  key: z.string().trim().max(40),
+  value: z.string().trim().max(200),
+});
+
+export const resourceSchema = z
+  .object({
+    name: z.string().trim().min(2).max(80),
+    kind: z
+      .string()
+      .trim()
+      .min(1)
+      .max(40)
+      .regex(/^[a-z0-9][a-z0-9 _-]*$/i, "Use letters, numbers, spaces, or hyphens")
+      .transform((value) => value.toLowerCase()),
+    capacity: z.number().int().min(1).max(500).default(1),
+    staffId: z
+      .union([z.string().uuid(), z.literal(""), z.null()])
+      .optional()
+      .transform((value) => (value ? value : null)),
+    serviceIds: z.array(z.string().uuid()).min(1, "Choose at least one service").max(40),
+    fields: z.array(resourceFieldSchema).max(20).default([]),
+  })
+  .superRefine((value, ctx) => {
+    const seen = new Set<string>();
+    value.fields.forEach((field, index) => {
+      if (field.key === "" && field.value === "") return;
+      if (field.key === "" || field.value === "") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Enter both a name and a value for each extra field",
+          path: ["fields", index, field.key === "" ? "key" : "value"],
+        });
+        return;
+      }
+      const key = field.key.toLowerCase();
+      if (seen.has(key)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Extra field names must be unique",
+          path: ["fields", index, "key"],
+        });
+        return;
+      }
+      seen.add(key);
+    });
+  })
+  .transform((value) => ({
+    ...value,
+    serviceIds: [...new Set(value.serviceIds)],
+    fields: value.fields.filter((field) => field.key !== "" && field.value !== ""),
+  }));
+
 export const faqSchema = z.object({
   question: z.string().trim().min(4).max(200),
   answer: z.string().trim().min(2).max(2000),

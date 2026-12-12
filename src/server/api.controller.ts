@@ -11,6 +11,7 @@ import {
   playgroundSchema,
   profileSchema,
   rescheduleSchema,
+  resourceSchema,
   serviceSchema,
   staffMessageSchema,
   staffSchema,
@@ -137,6 +138,11 @@ export class ApiController {
   @Post("tenants/:tenantId/services")
   createService(@Req() req: AuthedRequest, @Param("tenantId") tenantId: string, @Body() body: unknown) {
     return this.catalog.saveService(req.viewer, tenantId, parseBody(serviceSchema, body));
+  }
+
+  @Post("tenants/:tenantId/resources")
+  createResource(@Req() req: AuthedRequest, @Param("tenantId") tenantId: string, @Body() body: unknown) {
+    return this.catalog.saveResource(req.viewer, tenantId, parseBody(resourceSchema, body));
   }
 
   @Get("tenants/:tenantId/appointments")

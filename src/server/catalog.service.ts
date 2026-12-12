@@ -1,6 +1,6 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { TOOL_NAMES } from "../shared/industry.js";
-import { one, sql } from "./db.js";
+import { one, sql, withTransaction } from "./db.js";
 import { TenantService } from "./tenant.service.js";
 import type { Viewer } from "./viewer.js";
 
@@ -141,13 +141,63 @@ export class CatalogService {
     return { id: row!.id };
   }
 
+  async saveResource(
+    viewer: Viewer,
+    tenantId: string,
+    input: {
+      name: string;
+      kind: string;
+      capacity?: number;
+      staffId?: string | null;
+      serviceIds: string[];
+      fields?: { key: string; value: string }[];
+    },
+  ) {
+    await this.tenants.get(viewer, tenantId);
+    const capacity = input.capacity ?? 1;
+    const staffId = input.staffId ?? null;
+    const fields = input.fields ?? [];
+    return withTransaction(async (q) => {
+      if (staffId) {
+        const staff = await one(q, `select id from staff where id = $1 and tenant_id = $2`, [staffId, tenantId]);
+        if (!staff) throw new BadRequestException("Choose a staff member from this workspace");
+      }
+      const placeholders = input.serviceIds.map((_, index) => `$${index + 2}`).join(", ");
+      const services = await q<{ id: string }>(
+        `select id from services where tenant_id = $1 and id in (${placeholders})`,
+        [tenantId, ...input.serviceIds],
+      );
+      if (services.length !== input.serviceIds.length) {
+        throw new BadRequestException("Choose services from this workspace");
+      }
+      const created = await one<{ id: string }>(
+        q,
+        `insert into resources (tenant_id, staff_id, name, kind, capacity, meta)
+         values ($1, $2, $3, $4, $5, $6::jsonb)
+         returning id`,
+        [tenantId, staffId, input.name, input.kind, capacity, JSON.stringify(fields)],
+      );
+      for (const serviceId of input.serviceIds) {
+        await q(`insert into service_resources (service_id, resource_id) values ($1, $2)`, [serviceId, created!.id]);
+      }
+      return { id: created!.id };
+    });
+  }
+
   async catalog(viewer: Viewer, tenantId: string) {
     const tenant = await this.tenants.get(viewer, tenantId);
     const services = await sql(`select * from services where tenant_id = $1 and active = true order by name`, [tenantId]);
     const resources = await sql(
       `select r.*, s.name as staff_name,
               dp.specialty, dp.registration_no,
-              hr.room_number, hr.category, hr.floor, hr.beds
+              hr.room_number, hr.category, hr.floor, hr.beds,
+              coalesce(
+                (select json_agg(sv.name order by sv.name)
+                 from service_resources sr
+                 join services sv on sv.id = sr.service_id
+                 where sr.resource_id = r.id),
+                '[]'::json
+              ) as service_names
        from resources r
        left join staff s on s.id = r.staff_id
        left join doctor_profiles dp on dp.resource_id = r.id
@@ -188,6 +238,8 @@ export class CatalogService {
         category: item.category,
         floor: item.floor,
         beds: item.beds,
+        meta: presentMeta(item.meta),
+        serviceNames: presentNames(item.service_names),
       })),
       classes: classes.map((item) => ({
         id: item.id,
@@ -355,6 +407,39 @@ export class CatalogService {
       };
     });
   }
+}
+
+function presentNames(value: unknown): string[] {
+  let parsed = value;
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed) as unknown;
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.filter((item): item is string => typeof item === "string" && item.trim() !== "");
+}
+
+function presentMeta(value: unknown): { key: string; value: string }[] {
+  let parsed = value;
+  if (typeof parsed === "string") {
+    try {
+      parsed = JSON.parse(parsed) as unknown;
+    } catch {
+      return [];
+    }
+  }
+  if (!Array.isArray(parsed)) return [];
+  return parsed.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const record = item as { key?: unknown; value?: unknown };
+    const key = typeof record.key === "string" ? record.key.trim() : "";
+    const fieldValue = typeof record.value === "string" ? record.value.trim() : "";
+    if (!key || !fieldValue) return [];
+    return [{ key, value: fieldValue }];
+  });
 }
 
 function presentCustomer(row: Record<string, unknown>) {

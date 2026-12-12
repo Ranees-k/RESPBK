@@ -1,0 +1,116 @@
+import { BadRequestException } from "@nestjs/common";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { resourceSchema } from "../shared/schemas.js";
+import { BookingService } from "./booking.service.js";
+import { CatalogService } from "./catalog.service.js";
+import { sql } from "./db.js";
+import { RealtimeService } from "./realtime.service.js";
+import { TenantService } from "./tenant.service.js";
+import type { Viewer } from "./viewer.js";
+
+const viewer: Viewer = {
+  sub: "resource-test",
+  stage: "production",
+  name: "Test",
+  email: "test@example.com",
+  simulated: true,
+  kind: "person",
+};
+
+describe("resource onboarding", () => {
+  const catalog = new CatalogService(new TenantService());
+  const bookings = new BookingService(new TenantService(), new RealtimeService());
+  let tenantId = "";
+  let otherServiceId = "";
+  let serviceId = "";
+  let staffId = "";
+
+  beforeAll(async () => {
+    const tenant = await sql<{ id: string }>(
+      `insert into tenants (owner_sub, stage, name, slug, industry) values ($1, 'production', 'Resource Clinic', 'resource-clinic', 'clinic') returning id`,
+      [viewer.sub],
+    );
+    tenantId = tenant[0]!.id;
+    const other = await sql<{ id: string }>(
+      `insert into tenants (owner_sub, stage, name, slug, industry) values ('someone-else', 'production', 'Other', 'other-clinic', 'clinic') returning id`,
+      [],
+    );
+    await sql(
+      `insert into business_profiles (tenant_id, legal_name, description, phone, email, address, city, hours, policies)
+       values ($1, 'Resource Clinic', 'Test', '1', 'a@example.com', '1 Road', 'Bengaluru', $2::jsonb, 'Cancel with notice')`,
+      [tenantId, JSON.stringify({ mon: ["09:00", "18:00"], tue: ["09:00", "18:00"], wed: ["09:00", "18:00"], thu: ["09:00", "18:00"], fri: ["09:00", "18:00"], sat: ["09:00", "14:00"], sun: ["10:00", "13:00"] })],
+    );
+    const staff = await sql<{ id: string }>(
+      `insert into staff (tenant_id, name, role) values ($1, 'Dr. Ada', 'staff') returning id`,
+      [tenantId],
+    );
+    staffId = staff[0]!.id;
+    const service = await sql<{ id: string }>(
+      `insert into services (tenant_id, name, duration_min, price_cents) values ($1, 'Consult', 30, 50000) returning id`,
+      [tenantId],
+    );
+    serviceId = service[0]!.id;
+    const foreign = await sql<{ id: string }>(
+      `insert into services (tenant_id, name, duration_min, price_cents) values ($1, 'Other', 30, 100) returning id`,
+      [other[0]!.id],
+    );
+    otherServiceId = foreign[0]!.id;
+  });
+
+  afterAll(async () => {
+    await sql(`delete from tenants where owner_sub in ($1, 'someone-else')`, [viewer.sub]);
+  });
+
+  it("stores lowercase kind and extra fields, then allows a booking", async () => {
+    const input = resourceSchema.parse({
+      name: "Bay 2",
+      kind: "Chair",
+      capacity: 1,
+      staffId,
+      serviceIds: [serviceId],
+      fields: [
+        { key: "", value: "" },
+        { key: "Bay color", value: "Blue" },
+      ],
+    });
+    expect(input.kind).toBe("chair");
+    expect(input.fields).toEqual([{ key: "Bay color", value: "Blue" }]);
+    const created = await catalog.saveResource(viewer, tenantId, input);
+    const listed = await catalog.catalog(viewer, tenantId);
+    const resource = listed.resources.find((item) => item.id === created.id);
+    expect(resource?.kind).toBe("chair");
+    expect(resource?.meta).toEqual([{ key: "Bay color", value: "Blue" }]);
+    expect(resource?.serviceNames).toEqual(["Consult"]);
+    const booking = await bookings.create(
+      viewer,
+      tenantId,
+      { customerName: "Nila", serviceId, resourceId: created.id, date: "2026-12-16", time: "10:00", source: "manual" },
+      "Test",
+    );
+    expect(booking.resourceName).toBe("Bay 2");
+  });
+
+  it("rejects a duplicate extra field and a service from another workspace", async () => {
+    expect(() =>
+      resourceSchema.parse({
+        name: "Bay 3",
+        kind: "chair",
+        serviceIds: [serviceId],
+        fields: [
+          { key: "Color", value: "Red" },
+          { key: "color", value: "Blue" },
+        ],
+      }),
+    ).toThrow(/unique/i);
+    await expect(
+      catalog.saveResource(viewer, tenantId, {
+        name: "Wrong",
+        kind: "chair",
+        capacity: 1,
+        staffId: null,
+        serviceIds: [otherServiceId],
+        fields: [],
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+});

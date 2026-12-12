@@ -8,6 +8,8 @@
     "dev:api": "PORT=4178 HOST=127.0.0.1 node --watch dist/server/main.js",
     "build": "tsc -p tsconfig.json && node scripts/migrate.mjs",
     "start": "node dist/server/main.js",
+    "db:create": "bash scripts/create-local-db.sh",
+    "db:migrate": "node scripts/migrate.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
