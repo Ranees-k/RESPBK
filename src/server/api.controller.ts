@@ -1,4 +1,5 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Req } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Req, Res } from "@nestjs/common";
+import type { Request, Response } from "express";
 import {
   agentSchema,
   appointmentSchema,
@@ -7,6 +8,7 @@ import {
   customerSchema,
   documentSchema,
   faqSchema,
+  loginSchema,
   notesSchema,
   playgroundSchema,
   profileSchema,
@@ -17,6 +19,7 @@ import {
   staffSchema,
   statusSchema,
 } from "../shared/schemas.js";
+import { AuthService, readCookie, requestIsSecure, sessionCookie } from "./auth.service.js";
 import { BookingService } from "./booking.service.js";
 import { CatalogService } from "./catalog.service.js";
 import { parseBody, type AuthedRequest } from "./http.js";
@@ -25,6 +28,21 @@ import { InsightsService } from "./insights.service.js";
 import { Orchestrator } from "./ai/orchestrator.js";
 import { SeedService } from "./seed.service.js";
 import { geminiConfigured } from "./ai/gemini.js";
+import type { Viewer } from "./viewer.js";
+
+function profile(viewer: Viewer) {
+  return {
+    name: viewer.name,
+    email: viewer.email,
+    loginId: viewer.loginId ?? viewer.sub,
+    role: viewer.role ?? "super_admin",
+    tenantId: viewer.homeTenantId ?? null,
+    simulated: viewer.simulated,
+    kind: viewer.kind,
+    aiMode: geminiConfigured() ? "live" : "demo",
+    model: process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash",
+  };
+}
 
 @Controller()
 export class ApiController {
@@ -35,6 +53,7 @@ export class ApiController {
     private readonly inbox: InboxService,
     private readonly insights: InsightsService,
     private readonly orchestrator: Orchestrator,
+    private readonly auth: AuthService,
   ) {}
 
   @Get("health")
@@ -42,16 +61,29 @@ export class ApiController {
     return { ok: true };
   }
 
+  @Post("login")
+  async login(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Body() body: unknown) {
+    const input = parseBody(loginSchema, body);
+    const session = await this.auth.login(input.loginId, input.password);
+    res.setHeader("Set-Cookie", sessionCookie(session.token, requestIsSecure(req.headers["x-forwarded-proto"]), session.maxAge));
+    return profile(session.viewer);
+  }
+
+  @Post("logout")
+  async logout(@Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response) {
+    await this.auth.logout(readCookie(req.headers, "meridian.session"));
+    res.setHeader("Set-Cookie", sessionCookie("", requestIsSecure(req.headers["x-forwarded-proto"]), 0));
+    return { ok: true };
+  }
+
   @Get("me")
   me(@Req() req: AuthedRequest) {
-    return {
-      name: req.viewer.name,
-      email: req.viewer.email,
-      simulated: req.viewer.simulated,
-      kind: req.viewer.kind,
-      aiMode: geminiConfigured() ? "live" : "demo",
-      model: process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash",
-    };
+    return profile(req.viewer);
+  }
+
+  @Get("platform")
+  platform(@Req() req: AuthedRequest, @Query("q") q = "") {
+    return this.catalog.directory(req.viewer, q);
   }
 
   @Get("tenants")

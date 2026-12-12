@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { TOOL_NAMES } from "../shared/industry.js";
 import { one, sql, withTransaction } from "./db.js";
 import { TenantService } from "./tenant.service.js";
@@ -385,6 +385,54 @@ export class CatalogService {
       );
     }
     return this.agent(viewer, tenantId);
+  }
+
+  async directory(viewer: Viewer, q = "") {
+    if (viewer.role !== "super_admin") throw new ForbiddenException("Only the product owner can see every workspace");
+    const search = q.trim().replace(/[%_]/g, "");
+    const tenants = await sql<{
+      id: string;
+      name: string;
+      slug: string;
+      industry: string;
+      timezone: string;
+      customers: number;
+    }>(
+      `select t.id, t.name, t.slug, t.industry, t.timezone,
+              (select count(*)::int from customers c where c.tenant_id = t.id) as customers
+       from tenants t
+       order by t.name`,
+    );
+    const customers = await sql(
+      `select c.id, c.name, c.phone, c.email, c.customer_type, c.status, t.id as tenant_id, t.name as tenant_name, t.industry
+       from customers c
+       join tenants t on t.id = c.tenant_id
+       where $1 = '' or c.name ilike $2 or c.phone ilike $2 or c.email ilike $2 or t.name ilike $2
+       order by t.name, c.name
+       limit 200`,
+      [search, `%${search}%`],
+    );
+    return {
+      tenants: tenants.map((tenant) => ({
+        id: tenant.id,
+        name: tenant.name,
+        slug: tenant.slug,
+        industry: tenant.industry,
+        timezone: tenant.timezone,
+        customers: Number(tenant.customers),
+      })),
+      customers: customers.map((row) => ({
+        id: String(row.id),
+        name: String(row.name),
+        phone: String(row.phone ?? ""),
+        email: String(row.email ?? ""),
+        customerType: String(row.customer_type ?? ""),
+        status: String(row.status ?? "active"),
+        tenantId: String(row.tenant_id),
+        tenantName: String(row.tenant_name),
+        industry: String(row.industry),
+      })),
+    };
   }
 
   async integrations(viewer: Viewer, tenantId: string) {

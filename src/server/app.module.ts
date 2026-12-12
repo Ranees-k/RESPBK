@@ -5,6 +5,7 @@ import { ToolService } from "./ai/tools.js";
 import { ApiController } from "./api.controller.js";
 import { BookingService } from "./booking.service.js";
 import { CatalogService } from "./catalog.service.js";
+import { AuthService } from "./auth.service.js";
 import { ApiExceptionFilter, AppGuard } from "./http.js";
 import { InboxService } from "./inbox.service.js";
 import { InsightsService } from "./insights.service.js";
@@ -22,6 +23,7 @@ import { TenantService } from "./tenant.service.js";
     InboxService,
     InsightsService,
     SeedService,
+    AuthService,
     ToolService,
     Orchestrator,
     { provide: APP_GUARD, useClass: AppGuard },

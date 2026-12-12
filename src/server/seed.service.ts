@@ -1,8 +1,9 @@
-import { Injectable } from "@nestjs/common";
+import { ForbiddenException, Injectable } from "@nestjs/common";
 import { TERMINOLOGY, TOOL_NAMES, type Industry } from "../shared/industry.js";
 import { one, sql, withTransaction, type Sql } from "./db.js";
+import { ensureDemoAccounts } from "./passwords.js";
 import { addDays, minutesOf, timeOf, todayInZone, weekdayIndex, zonedToUtc } from "./time.js";
-import type { Viewer } from "./viewer.js";
+import { isStaff, type Viewer } from "./viewer.js";
 
 type Hours = Record<string, [string, string] | null>;
 
@@ -43,12 +44,21 @@ export class SeedService {
     });
   }
 
+  async ensurePlatform() {
+    await this.ensure(platformViewer());
+    // The local simulated viewer used to keep a second copy of the demo businesses.
+    await sql(`delete from tenants where owner_sub = 'user:dev'`);
+    await ensureDemoAccounts();
+  }
+
   async create(viewer: Viewer, name: string, industry: Industry) {
-    await this.ensure(viewer);
+    if (isStaff(viewer)) throw new ForbiddenException("Only the product owner can add a workspace");
+    const owner = viewer.role === "super_admin" ? platformViewer() : viewer;
+    await this.ensure(owner);
     const user = await one<{ id: string }>(
       sql,
       `select id from users where owner_sub = $1 and stage = $2`,
-      [viewer.sub, viewer.stage],
+      [owner.sub, owner.stage],
     );
     const slug = `${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}-${Math.floor(Math.random() * 900 + 100)}`;
     const hours: Hours = {
@@ -61,7 +71,7 @@ export class SeedService {
       sun: null,
     };
     const tenantId = await withTransaction((q) =>
-      createTenant(q, viewer, user!.id, {
+      createTenant(q, owner, user!.id, {
         name,
         slug,
         industry,
@@ -89,16 +99,43 @@ export class SeedService {
   }
 
   async list(viewer: Viewer) {
+    if (viewer.role === "super_admin") {
+      await this.ensurePlatform();
+      return listTenants(`select id, name, slug, industry, timezone from tenants order by case industry when 'clinic' then 0 when 'hotel' then 1 when 'gym' then 2 else 3 end, name`);
+    }
+    if (isStaff(viewer)) {
+      await this.ensurePlatform();
+      if (!viewer.homeTenantId) return [];
+      return listTenants(
+        `select id, name, slug, industry, timezone from tenants where id = $1`,
+        [viewer.homeTenantId],
+      );
+    }
     await this.ensure(viewer);
-    const rows = await sql<{ id: string; name: string; slug: string; industry: Industry; timezone: string }>(
+    return listTenants(
       `select id, name, slug, industry, timezone
        from tenants
        where owner_sub = $1 and stage = $2
        order by case industry when 'clinic' then 0 when 'hotel' then 1 when 'gym' then 2 else 3 end, created_at`,
       [viewer.sub, viewer.stage],
     );
-    return rows.map((row) => ({ ...row, terminology: TERMINOLOGY[row.industry] }));
   }
+}
+
+function platformViewer(): Viewer {
+  return {
+    sub: "platform",
+    stage: "production",
+    name: "Meridian",
+    email: "platform@meridian.example",
+    simulated: false,
+    kind: "person",
+  };
+}
+
+async function listTenants(text: string, params: unknown[] = []) {
+  const rows = await sql<{ id: string; name: string; slug: string; industry: Industry; timezone: string }>(text, params);
+  return rows.map((row) => ({ ...row, terminology: TERMINOLOGY[row.industry] }));
 }
 
 async function seedClinic(q: Sql, viewer: Viewer, userId: string) {

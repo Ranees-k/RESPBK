@@ -12,6 +12,7 @@ import {
 } from "@nestjs/common";
 import type { Request, Response } from "express";
 import { ZodError, type ZodType } from "zod";
+import { AuthService } from "./auth.service.js";
 import type { Viewer } from "./viewer.js";
 
 type IdentityResult =
@@ -33,17 +34,6 @@ function loadIdentity() {
     getIdentity: (request: unknown) => Promise<IdentityResult>;
   }>;
   return identityLoader;
-}
-
-export function toViewer(identity: Extract<IdentityResult, { verified: true }>): Viewer {
-  return {
-    sub: identity.sub,
-    stage: identity.stage === "preview" ? "preview" : "production",
-    name: identity.name || "Signed-in viewer",
-    email: identity.email,
-    simulated: identity.simulated,
-    kind: identity.kind === "key" ? "key" : "person",
-  };
 }
 
 export type AuthedRequest = Request & { viewer: Viewer };
@@ -69,17 +59,27 @@ export function assertWriteOrigin(req: Request) {
   }
 }
 
+function requestPath(req: Request) {
+  const raw = (req.originalUrl || req.url || "").split("?")[0] ?? "";
+  return raw.length > 1 && raw.endsWith("/") ? raw.slice(0, -1) : raw;
+}
+
 @Injectable()
 export class AppGuard implements CanActivate {
+  constructor(private readonly auth: AuthService) {}
+
   async canActivate(context: ExecutionContext) {
     const req = context.switchToHttp().getRequest<AuthedRequest>();
-    const url = (req.originalUrl || req.url || "").split("?")[0];
-    if (url === "/api/health") return true;
+    const url = requestPath(req);
+    if (url === "/api/health" || url === "/health") return true;
     const { getIdentity } = await loadIdentity();
     const identity = await getIdentity(req);
     if (!identity.verified) throw new UnauthorizedException("Sign in required");
-    req.viewer = toViewer(identity);
     assertWriteOrigin(req);
+    if (url === "/api/login" || url === "/login") return true;
+    const viewer = await this.auth.viewerFromRequest(req.headers);
+    if (!viewer) throw new UnauthorizedException("Sign in with your user ID");
+    req.viewer = viewer;
     return true;
   }
 }
@@ -119,9 +119,3 @@ export class ApiExceptionFilter implements ExceptionFilter {
   }
 }
 
-export async function readViewer(request: unknown) {
-  const { getIdentity } = await loadIdentity();
-  const identity = await getIdentity(request);
-  if (!identity.verified) return null;
-  return toViewer(identity);
-}

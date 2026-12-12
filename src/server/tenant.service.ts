@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
 import { TERMINOLOGY, type Industry, type Terminology } from "../shared/industry.js";
 import { sql } from "./db.js";
-import type { Viewer } from "./viewer.js";
+import { isStaff, type Viewer } from "./viewer.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -18,14 +18,7 @@ export type TenantRecord = {
 @Injectable()
 export class TenantService {
   async get(viewer: Viewer, tenantId: string) {
-    if (!UUID.test(tenantId)) throw new NotFoundException("Workspace not found");
-    const rows = await sql<TenantRecord>(
-      `select id, owner_sub, stage, name, slug, industry, timezone
-       from tenants
-       where id = $1 and owner_sub = $2 and stage = $3`,
-      [tenantId, viewer.sub, viewer.stage],
-    );
-    const tenant = rows[0];
+    const tenant = await findTenant(viewer, tenantId);
     if (!tenant) throw new NotFoundException("Workspace not found");
     return tenant;
   }
@@ -37,4 +30,24 @@ export class TenantService {
 
 export function isUuid(value: string) {
   return UUID.test(value);
+}
+
+const TENANT_COLUMNS = `id, owner_sub, stage, name, slug, industry, timezone`;
+
+export async function findTenant(viewer: Viewer, tenantId: string) {
+  if (!UUID.test(tenantId)) return null;
+  if (viewer.role === "super_admin") {
+    const rows = await sql<TenantRecord>(`select ${TENANT_COLUMNS} from tenants where id = $1`, [tenantId]);
+    return rows[0] ?? null;
+  }
+  if (isStaff(viewer)) {
+    if (viewer.homeTenantId !== tenantId) return null;
+    const rows = await sql<TenantRecord>(`select ${TENANT_COLUMNS} from tenants where id = $1`, [tenantId]);
+    return rows[0] ?? null;
+  }
+  const rows = await sql<TenantRecord>(
+    `select ${TENANT_COLUMNS} from tenants where id = $1 and owner_sub = $2 and stage = $3`,
+    [tenantId, viewer.sub, viewer.stage],
+  );
+  return rows[0] ?? null;
 }

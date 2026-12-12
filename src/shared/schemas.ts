@@ -8,6 +8,17 @@ export const createTenantSchema = z.object({
   industry: z.enum(INDUSTRIES),
 });
 
+export const loginSchema = z.object({
+  loginId: z
+    .string()
+    .trim()
+    .min(2)
+    .max(40)
+    .regex(/^[a-z0-9][a-z0-9._-]*$/i, "Use letters, numbers, dots, or hyphens")
+    .transform((value) => value.toLowerCase()),
+  password: z.string().min(4).max(80),
+});
+
 export const customerSchema = z.object({
   name: z.string().trim().min(2).max(80),
   phone: z.string().trim().max(30).optional().default(""),
