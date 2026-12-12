@@ -127,4 +127,53 @@ describe("resource onboarding", () => {
     expect(listed.services.some((service) => service.name === "Implant review" && service.priceCents === 150000)).toBe(true);
     expect(listed.resources.find((resource) => resource.id === created.id)?.serviceNames).toEqual(["Implant review"]);
   });
+
+  it("updates, disables, and deletes a resource, and refuses to delete one with appointments", async () => {
+    const created = await catalog.saveResource(viewer, tenantId, {
+      name: "Dr. Temporary",
+      kind: "doctor",
+      capacity: 1,
+      staffId,
+      serviceIds: [serviceId],
+      fields: [{ key: "Registration", value: "KAR-1" }],
+    });
+    await catalog.updateResource(viewer, tenantId, created.id, {
+      name: "Dr. Temporary Edited",
+      kind: "orthodontics",
+      capacity: 2,
+      specialty: "Orthodontics",
+      registrationNo: "KAR-DEN-99999",
+      serviceIds: [serviceId],
+      fields: [{ key: "Registration", value: "KAR-2" }],
+    });
+    const edited = (await catalog.catalog(viewer, tenantId)).resources.find((item) => item.id === created.id);
+    expect(edited?.name).toBe("Dr. Temporary Edited");
+    expect(edited?.kind).toBe("orthodontics");
+    expect(edited?.capacity).toBe(2);
+    expect(edited?.specialty).toBe("Orthodontics");
+    expect(edited?.registrationNo).toBe("KAR-DEN-99999");
+    expect(edited?.meta).toEqual([{ key: "Registration", value: "KAR-2" }]);
+    expect(edited?.serviceIds).toEqual([serviceId]);
+    expect(edited?.staffName).toBe("Dr. Ada");
+
+    await catalog.setResourceActive(viewer, tenantId, created.id, false);
+    const disabled = (await catalog.catalog(viewer, tenantId)).resources.find((item) => item.id === created.id);
+    expect(disabled?.active).toBe(false);
+    await expect(
+      bookings.create(
+        viewer,
+        tenantId,
+        { customerName: "Nila", serviceId, resourceId: created.id, date: "2026-12-17", time: "11:00", source: "manual" },
+        "Test",
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
+
+    await catalog.setResourceActive(viewer, tenantId, created.id, true);
+    const booked = (await catalog.catalog(viewer, tenantId)).resources.find((item) => item.name === "Bay 2");
+    await expect(catalog.deleteResource(viewer, tenantId, booked!.id)).rejects.toBeInstanceOf(BadRequestException);
+    expect((await catalog.catalog(viewer, tenantId)).resources.some((item) => item.id === booked!.id)).toBe(true);
+
+    await catalog.deleteResource(viewer, tenantId, created.id);
+    expect((await catalog.catalog(viewer, tenantId)).resources.some((item) => item.id === created.id)).toBe(false);
+  });
 });

@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { TOOL_NAMES } from "../shared/industry.js";
-import { one, sql, withTransaction } from "./db.js";
+import { one, sql, withTransaction, type Sql } from "./db.js";
 import { TenantService } from "./tenant.service.js";
 import type { Viewer } from "./viewer.js";
 
@@ -149,12 +149,14 @@ export class CatalogService {
       kind: string;
       capacity?: number;
       staffId?: string | null;
+      specialty?: string;
+      registrationNo?: string;
       serviceIds: string[];
       newServices?: { name: string; durationMin: number; priceCents: number }[];
       fields?: { key: string; value: string }[];
     },
   ) {
-    await this.tenants.get(viewer, tenantId);
+    const tenant = await this.tenants.get(viewer, tenantId);
     const capacity = input.capacity ?? 1;
     const staffId = input.staffId ?? null;
     const fields = input.fields ?? [];
@@ -194,8 +196,89 @@ export class CatalogService {
       for (const serviceId of serviceIds) {
         await q(`insert into service_resources (service_id, resource_id) values ($1, $2)`, [serviceId, created!.id]);
       }
+      await syncDoctorProfile(q, tenant.industry, created!.id, input.specialty ?? "", input.registrationNo ?? "");
       return { id: created!.id };
     });
+  }
+
+  async updateResource(
+    viewer: Viewer,
+    tenantId: string,
+    resourceId: string,
+    input: {
+      name: string;
+      kind: string;
+      capacity?: number;
+      serviceIds: string[];
+      newServices?: { name: string; durationMin: number; priceCents: number }[];
+      fields?: { key: string; value: string }[];
+      specialty?: string;
+      registrationNo?: string;
+    },
+  ) {
+    const tenant = await this.tenants.get(viewer, tenantId);
+    const capacity = input.capacity ?? 1;
+    const fields = input.fields ?? [];
+    const newServices = input.newServices ?? [];
+    return withTransaction(async (q) => {
+      const existing = await one(q, `select id from resources where id = $1 and tenant_id = $2`, [resourceId, tenantId]);
+      if (!existing) throw new NotFoundException("That record was not found");
+      const serviceIds = [...input.serviceIds];
+      if (serviceIds.length > 0) {
+        const placeholders = serviceIds.map((_, index) => `$${index + 2}`).join(", ");
+        const services = await q<{ id: string }>(
+          `select id from services where tenant_id = $1 and id in (${placeholders})`,
+          [tenantId, ...serviceIds],
+        );
+        if (services.length !== serviceIds.length) throw new BadRequestException("Choose services from this workspace");
+      }
+      for (const service of newServices) {
+        const createdService = await one<{ id: string }>(
+          q,
+          `insert into services (tenant_id, name, duration_min, price_cents) values ($1, $2, $3, $4) returning id`,
+          [tenantId, service.name, service.durationMin, service.priceCents],
+        );
+        serviceIds.push(createdService!.id);
+      }
+      if (serviceIds.length === 0) throw new BadRequestException("Choose or add at least one service");
+      await q(
+        `update resources set name = $3, kind = $4, capacity = $5, meta = $6::jsonb where id = $1 and tenant_id = $2`,
+        [resourceId, tenantId, input.name, input.kind, capacity, JSON.stringify(fields)],
+      );
+      await q(`delete from service_resources where resource_id = $1`, [resourceId]);
+      for (const serviceId of serviceIds) {
+        await q(`insert into service_resources (service_id, resource_id) values ($1, $2)`, [serviceId, resourceId]);
+      }
+      await syncDoctorProfile(q, tenant.industry, resourceId, input.specialty ?? "", input.registrationNo ?? "");
+      return { id: resourceId };
+    });
+  }
+
+  async setResourceActive(viewer: Viewer, tenantId: string, resourceId: string, active: boolean) {
+    await this.tenants.get(viewer, tenantId);
+    const row = await one(
+      sql,
+      `update resources set active = $3 where id = $1 and tenant_id = $2 returning id`,
+      [resourceId, tenantId, active],
+    );
+    if (!row) throw new NotFoundException("That record was not found");
+    return { id: resourceId, active };
+  }
+
+  async deleteResource(viewer: Viewer, tenantId: string, resourceId: string) {
+    await this.tenants.get(viewer, tenantId);
+    const existing = await one(sql, `select id from resources where id = $1 and tenant_id = $2`, [resourceId, tenantId]);
+    if (!existing) throw new NotFoundException("That record was not found");
+    const booked = await one<{ n: number }>(
+      sql,
+      `select count(*)::int as n from appointments where resource_id = $1 and tenant_id = $2`,
+      [resourceId, tenantId],
+    );
+    if ((booked?.n ?? 0) > 0) {
+      throw new BadRequestException("This one has appointments. Disable it so it cannot be booked.");
+    }
+    await sql(`delete from resources where id = $1 and tenant_id = $2`, [resourceId, tenantId]);
+    return { id: resourceId };
   }
 
   async catalog(viewer: Viewer, tenantId: string) {
@@ -211,13 +294,20 @@ export class CatalogService {
                  join services sv on sv.id = sr.service_id
                  where sr.resource_id = r.id),
                 '[]'::json
-              ) as service_names
+              ) as service_names,
+              coalesce(
+                (select json_agg(sv.id order by sv.name)
+                 from service_resources sr
+                 join services sv on sv.id = sr.service_id
+                 where sr.resource_id = r.id),
+                '[]'::json
+              ) as service_ids
        from resources r
        left join staff s on s.id = r.staff_id
        left join doctor_profiles dp on dp.resource_id = r.id
        left join hotel_rooms hr on hr.resource_id = r.id
-       where r.tenant_id = $1 and r.active = true
-       order by r.name`,
+       where r.tenant_id = $1
+       order by r.active desc, r.name`,
       [tenantId],
     );
     const classes = await sql(
@@ -254,6 +344,8 @@ export class CatalogService {
         beds: item.beds,
         meta: presentMeta(item.meta),
         serviceNames: presentNames(item.service_names),
+        serviceIds: presentNames(item.service_ids),
+        active: item.active !== false,
       })),
       classes: classes.map((item) => ({
         id: item.id,
@@ -469,6 +561,22 @@ export class CatalogService {
       };
     });
   }
+}
+
+async function syncDoctorProfile(q: Sql, industry: string, resourceId: string, specialty: string, registrationNo: string) {
+  if (industry !== "clinic") return;
+  const specialtyValue = specialty.trim();
+  const registrationValue = registrationNo.trim();
+  if (!specialtyValue && !registrationValue) {
+    await q(`delete from doctor_profiles where resource_id = $1`, [resourceId]);
+    return;
+  }
+  await q(
+    `insert into doctor_profiles (resource_id, specialty, registration_no)
+     values ($1, $2, $3)
+     on conflict (resource_id) do update set specialty = excluded.specialty, registration_no = excluded.registration_no`,
+    [resourceId, specialtyValue || "General", registrationValue],
+  );
 }
 
 function presentNames(value: unknown): string[] {

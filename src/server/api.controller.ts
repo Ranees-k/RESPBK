@@ -13,6 +13,7 @@ import {
   playgroundSchema,
   profileSchema,
   rescheduleSchema,
+  resourceActiveSchema,
   resourceSchema,
   serviceSchema,
   staffMessageSchema,
@@ -175,6 +176,32 @@ export class ApiController {
   @Post("tenants/:tenantId/resources")
   createResource(@Req() req: AuthedRequest, @Param("tenantId") tenantId: string, @Body() body: unknown) {
     return this.catalog.saveResource(req.viewer, tenantId, parseBody(resourceSchema, body));
+  }
+
+  @Patch("tenants/:tenantId/resources/:resourceId")
+  updateResource(
+    @Req() req: AuthedRequest,
+    @Param("tenantId") tenantId: string,
+    @Param("resourceId") resourceId: string,
+    @Body() body: unknown,
+  ) {
+    return this.catalog.updateResource(req.viewer, tenantId, resourceId, parseBody(resourceSchema, body));
+  }
+
+  @Patch("tenants/:tenantId/resources/:resourceId/active")
+  setResourceActive(
+    @Req() req: AuthedRequest,
+    @Param("tenantId") tenantId: string,
+    @Param("resourceId") resourceId: string,
+    @Body() body: unknown,
+  ) {
+    const input = parseBody(resourceActiveSchema, body);
+    return this.catalog.setResourceActive(req.viewer, tenantId, resourceId, input.active);
+  }
+
+  @Delete("tenants/:tenantId/resources/:resourceId")
+  deleteResource(@Req() req: AuthedRequest, @Param("tenantId") tenantId: string, @Param("resourceId") resourceId: string) {
+    return this.catalog.deleteResource(req.viewer, tenantId, resourceId);
   }
 
   @Get("tenants/:tenantId/appointments")

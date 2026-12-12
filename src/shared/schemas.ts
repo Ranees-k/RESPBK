@@ -64,6 +64,10 @@ export const staffSchema = z.object({
   status: z.enum(["active", "inactive"]).optional().default("active"),
 });
 
+export const resourceActiveSchema = z.object({
+  active: z.boolean(),
+});
+
 export const serviceSchema = z.object({
   name: z.string().trim().min(2).max(80),
   description: z.string().trim().max(400).optional().default(""),
@@ -100,6 +104,8 @@ export const resourceSchema = z
       .regex(/^[a-z0-9][a-z0-9 _-]*$/i, "Use letters, numbers, spaces, or hyphens")
       .transform((value) => value.toLowerCase()),
     capacity: z.number().int().min(1).max(500).default(1),
+    specialty: z.string().trim().max(80).default(""),
+    registrationNo: z.string().trim().max(80).default(""),
     staffId: z
       .union([z.string().uuid(), z.literal(""), z.null()])
       .optional()
