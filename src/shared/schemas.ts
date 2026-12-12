@@ -77,6 +77,18 @@ const resourceFieldSchema = z.object({
   value: z.string().trim().max(200),
 });
 
+const newServiceSchema = z.object({
+  name: z.string().trim().max(80),
+  durationMin: z.preprocess(
+    (value) => (value === "" || value === undefined || Number.isNaN(value) ? 30 : value),
+    z.number().int().min(0).max(24 * 60),
+  ),
+  priceRupees: z.preprocess(
+    (value) => (value === "" || value === undefined || Number.isNaN(value) ? 0 : value),
+    z.number().int().min(0).max(100_000),
+  ),
+});
+
 export const resourceSchema = z
   .object({
     name: z.string().trim().min(2).max(80),
@@ -92,10 +104,41 @@ export const resourceSchema = z
       .union([z.string().uuid(), z.literal(""), z.null()])
       .optional()
       .transform((value) => (value ? value : null)),
-    serviceIds: z.array(z.string().uuid()).min(1, "Choose at least one service").max(40),
+    serviceIds: z.array(z.string().uuid()).max(40).default([]),
+    newServices: z.array(newServiceSchema).max(20).default([]),
     fields: z.array(resourceFieldSchema).max(20).default([]),
   })
   .superRefine((value, ctx) => {
+    const seenServices = new Set<string>();
+    value.newServices.forEach((service, index) => {
+      if (service.name === "") return;
+      if (service.name.length < 2) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Service name needs at least 2 characters",
+          path: ["newServices", index, "name"],
+        });
+        return;
+      }
+      const key = service.name.toLowerCase();
+      if (seenServices.has(key)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Service names must be unique",
+          path: ["newServices", index, "name"],
+        });
+        return;
+      }
+      seenServices.add(key);
+    });
+    const added = value.newServices.filter((service) => service.name.length >= 2).length;
+    if (value.serviceIds.length + added < 1) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Choose or add at least one service",
+        path: ["serviceIds"],
+      });
+    }
     const seen = new Set<string>();
     value.fields.forEach((field, index) => {
       if (field.key === "" && field.value === "") return;
@@ -122,6 +165,13 @@ export const resourceSchema = z
   .transform((value) => ({
     ...value,
     serviceIds: [...new Set(value.serviceIds)],
+    newServices: value.newServices
+      .filter((service) => service.name.length >= 2)
+      .map((service) => ({
+        name: service.name,
+        durationMin: service.durationMin,
+        priceCents: service.priceRupees * 100,
+      })),
     fields: value.fields.filter((field) => field.key !== "" && field.value !== ""),
   }));
 

@@ -11,7 +11,7 @@ import {
   UnauthorizedException,
 } from "@nestjs/common";
 import type { Request, Response } from "express";
-import { ZodError, type ZodType } from "zod";
+import { ZodError, type ZodType, type ZodTypeDef } from "zod";
 import { AuthService } from "./auth.service.js";
 import type { Viewer } from "./viewer.js";
 
@@ -84,7 +84,7 @@ export class AppGuard implements CanActivate {
   }
 }
 
-export function parseBody<T>(schema: ZodType<T>, body: unknown): T {
+export function parseBody<T>(schema: ZodType<T, ZodTypeDef, unknown>, body: unknown): T {
   const result = schema.safeParse(body);
   if (!result.success) {
     throw new BadRequestException(result.error.issues[0]?.message ?? "Invalid request");

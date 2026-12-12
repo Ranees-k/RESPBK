@@ -113,4 +113,18 @@ describe("resource onboarding", () => {
       }),
     ).rejects.toBeInstanceOf(BadRequestException);
   });
+
+  it("creates a new service from the add-doctor form and links it", async () => {
+    const input = resourceSchema.parse({
+      name: "Dr. Nila",
+      kind: "doctor",
+      serviceIds: [],
+      newServices: [{ name: "Implant review", durationMin: 40, priceRupees: 1500 }],
+    });
+    expect(input.newServices).toEqual([{ name: "Implant review", durationMin: 40, priceCents: 150000 }]);
+    const created = await catalog.saveResource(viewer, tenantId, input);
+    const listed = await catalog.catalog(viewer, tenantId);
+    expect(listed.services.some((service) => service.name === "Implant review" && service.priceCents === 150000)).toBe(true);
+    expect(listed.resources.find((resource) => resource.id === created.id)?.serviceNames).toEqual(["Implant review"]);
+  });
 });

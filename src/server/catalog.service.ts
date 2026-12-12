@@ -150,6 +150,7 @@ export class CatalogService {
       capacity?: number;
       staffId?: string | null;
       serviceIds: string[];
+      newServices?: { name: string; durationMin: number; priceCents: number }[];
       fields?: { key: string; value: string }[];
     },
   ) {
@@ -157,19 +158,32 @@ export class CatalogService {
     const capacity = input.capacity ?? 1;
     const staffId = input.staffId ?? null;
     const fields = input.fields ?? [];
+    const newServices = input.newServices ?? [];
     return withTransaction(async (q) => {
       if (staffId) {
         const staff = await one(q, `select id from staff where id = $1 and tenant_id = $2`, [staffId, tenantId]);
         if (!staff) throw new BadRequestException("Choose a staff member from this workspace");
       }
-      const placeholders = input.serviceIds.map((_, index) => `$${index + 2}`).join(", ");
-      const services = await q<{ id: string }>(
-        `select id from services where tenant_id = $1 and id in (${placeholders})`,
-        [tenantId, ...input.serviceIds],
-      );
-      if (services.length !== input.serviceIds.length) {
-        throw new BadRequestException("Choose services from this workspace");
+      const serviceIds = [...input.serviceIds];
+      if (serviceIds.length > 0) {
+        const placeholders = serviceIds.map((_, index) => `$${index + 2}`).join(", ");
+        const services = await q<{ id: string }>(
+          `select id from services where tenant_id = $1 and id in (${placeholders})`,
+          [tenantId, ...serviceIds],
+        );
+        if (services.length !== serviceIds.length) {
+          throw new BadRequestException("Choose services from this workspace");
+        }
       }
+      for (const service of newServices) {
+        const createdService = await one<{ id: string }>(
+          q,
+          `insert into services (tenant_id, name, duration_min, price_cents) values ($1, $2, $3, $4) returning id`,
+          [tenantId, service.name, service.durationMin, service.priceCents],
+        );
+        serviceIds.push(createdService!.id);
+      }
+      if (serviceIds.length === 0) throw new BadRequestException("Choose or add at least one service");
       const created = await one<{ id: string }>(
         q,
         `insert into resources (tenant_id, staff_id, name, kind, capacity, meta)
@@ -177,7 +191,7 @@ export class CatalogService {
          returning id`,
         [tenantId, staffId, input.name, input.kind, capacity, JSON.stringify(fields)],
       );
-      for (const serviceId of input.serviceIds) {
+      for (const serviceId of serviceIds) {
         await q(`insert into service_resources (service_id, resource_id) values ($1, $2)`, [serviceId, created!.id]);
       }
       return { id: created!.id };
