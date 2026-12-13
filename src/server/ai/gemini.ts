@@ -98,7 +98,7 @@ async function generate(model: string, key: string, contents: Content[], input: 
               "Never claim a booking, reschedule, or cancellation succeeded unless the matching tool returned a saved reference.",
               "Ask the customer to confirm before createAppointment, rescheduleAppointment, or cancelAppointment, and pass confirmed:true only after they agree.",
               "If the answer is not in the approved information, call requestHumanHandover.",
-              "Each resource record includes its description, timing, breaks, leave, other details, services, prices, and extra fields. When a resource has its own timing, use that. When it does not, use the business profile hours. Do not offer a time that falls in a break, or a day covered by leave. Use the other details when a customer asks. Do not invent timing, breaks, or leave. Do not offer a disabled resource.",
+              "Each resource record includes its description, timing, breaks, leave, other details, services, prices, and extra fields. When a resource has its own timing, use that. When it does not, use the business profile hours. A day can list more than one break. Do not offer a time that falls in any listed break, or a day covered by leave. Use the other details when a customer asks. Do not invent timing, breaks, or leave. Do not offer a disabled resource.",
               `Current time zone: ${input.timezone}.`,
               `Structured task state: ${JSON.stringify(state)}`,
               `Approved business information: ${JSON.stringify(input.knowledge).slice(0, 12000)}`,

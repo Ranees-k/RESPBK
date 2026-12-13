@@ -1,6 +1,7 @@
 import { BadRequestException } from "@nestjs/common";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { resourceSchema } from "../shared/schemas.js";
+import { readResourceMeta } from "./resource-brief.js";
 import { BookingService } from "./booking.service.js";
 import { CatalogService } from "./catalog.service.js";
 import { sql } from "./db.js";
@@ -146,7 +147,10 @@ describe("resource onboarding", () => {
       serviceIds: [serviceId],
       about: "Sees new patients in the morning.",
       hours: { mon: ["09:00", "13:00"], sun: null },
-      breaks: { mon: ["11:00", "11:30"] },
+      breaks: [
+        { day: "mon", from: "11:00", to: "11:30", note: "Tea" },
+        { day: "mon", from: "13:00", to: "14:00", note: "Lunch" },
+      ],
       leave: [{ from: "2026-12-24", to: "2026-12-26", note: "Away" }],
       notes: "Speaks Malayalam and English.",
       fields: [{ key: "Registration", value: "KAR-2" }],
@@ -159,7 +163,13 @@ describe("resource onboarding", () => {
     expect(edited?.registrationNo).toBe("KAR-DEN-99999");
     expect(edited?.about).toBe("Sees new patients in the morning.");
     expect(edited?.hours).toEqual({ mon: ["09:00", "13:00"], sun: null });
-    expect(edited?.breaks).toEqual({ mon: ["11:00", "11:30"] });
+    expect(readResourceMeta({ breaks: { mon: ["11:00", "11:30"], tue: null } }).breaks).toEqual([
+      { day: "mon", from: "11:00", to: "11:30", note: "" },
+    ]);
+    expect(edited?.breaks).toEqual([
+      { day: "mon", from: "11:00", to: "11:30", note: "Tea" },
+      { day: "mon", from: "13:00", to: "14:00", note: "Lunch" },
+    ]);
     expect(edited?.leave).toEqual([{ from: "2026-12-24", to: "2026-12-26", note: "Away" }]);
     expect(edited?.notes).toBe("Speaks Malayalam and English.");
     expect(edited?.meta).toEqual([{ key: "Registration", value: "KAR-2" }]);

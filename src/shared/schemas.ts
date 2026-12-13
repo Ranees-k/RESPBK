@@ -108,7 +108,17 @@ export const resourceSchema = z
     registrationNo: z.string().trim().max(80).default(""),
     about: z.string().trim().max(800).default(""),
     hours: z.record(z.tuple([z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/), z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/)]).nullable()).default({}),
-    breaks: z.record(z.tuple([z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/), z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/)]).nullable()).default({}),
+    breaks: z
+      .array(
+        z.object({
+          day: z.string().default(""),
+          from: z.string().default(""),
+          to: z.string().default(""),
+          note: z.string().trim().max(80).default(""),
+        }),
+      )
+      .max(40)
+      .default([]),
     leave: z
       .array(
         z.object({
@@ -181,6 +191,34 @@ export const resourceSchema = z
       }
       seen.add(key);
     });
+    const weekdays = new Set(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
+    const clock = /^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/;
+    value.breaks.forEach((row, index) => {
+      if (row.day === "" && row.from === "" && row.to === "" && row.note === "") return;
+      if (!weekdays.has(row.day)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Choose a day for each break",
+          path: ["breaks", index, "day"],
+        });
+        return;
+      }
+      if (!clock.test(row.from) || !clock.test(row.to)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Enter a start and end time for each break",
+          path: ["breaks", index, row.from === "" ? "from" : "to"],
+        });
+        return;
+      }
+      if (row.from.slice(0, 5) >= row.to.slice(0, 5)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "A break ends before it starts",
+          path: ["breaks", index, "to"],
+        });
+      }
+    });
     value.leave.forEach((row, index) => {
       if (row.from === "" && row.to === "" && row.note === "") return;
       const dated = /^\d{4}-\d{2}-\d{2}$/;
@@ -212,6 +250,9 @@ export const resourceSchema = z
         priceCents: service.priceRupees * 100,
       })),
     fields: value.fields.filter((field) => field.key !== "" && field.value !== ""),
+    breaks: value.breaks
+      .filter((row) => row.day !== "" || row.from !== "" || row.to !== "" || row.note !== "")
+      .map((row) => ({ day: row.day, from: row.from.slice(0, 5), to: row.to.slice(0, 5), note: row.note })),
     leave: value.leave.filter((row) => row.from !== "" || row.to !== "" || row.note !== ""),
   }));
 

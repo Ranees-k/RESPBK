@@ -1,5 +1,5 @@
 import type { Industry } from "../../shared/industry.js";
-import { formatHours, type ResourceBrief } from "../resource-brief.js";
+import { formatBreaks, formatHours, type ResourceBrief } from "../resource-brief.js";
 import { addDays, parseName, parseSchedule } from "../time.js";
 import { patchFromTrace, type ToolService } from "./tools.js";
 import type { AgentTurn, TaskState, ToolTrace } from "./types.js";
@@ -309,7 +309,7 @@ function describeResource(resource: ResourceBrief) {
   const services = resource.services.map((service) => service.name).join(", ");
   const about = resource.about ? ` ${resource.about}` : "";
   const schedule = hours ? ` Timing: ${hours}.` : " Timing follows the business.";
-  const breaks = formatHours(resource.breaks);
+  const breaks = formatBreaks(resource.breaks);
   const leave = resource.leave.map((span) => `${span.from} to ${span.to}${span.note ? ` (${span.note})` : ""}`).join("; ");
   const notes = resource.notes ? ` Other details: ${resource.notes}.` : "";
   return `${resource.name} (${resource.specialty || resource.kind}).${about}${services ? ` Services: ${services}.` : ""}${schedule}${breaks ? ` Break: ${breaks}.` : ""}${leave ? ` Leave: ${leave}.` : ""}${notes}`;

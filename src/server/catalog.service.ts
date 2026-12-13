@@ -154,7 +154,7 @@ export class CatalogService {
       registrationNo?: string;
       about?: string;
       hours?: Record<string, [string, string] | string[] | null>;
-      breaks?: Record<string, [string, string] | string[] | null>;
+      breaks?: { day: string; from: string; to: string; note?: string }[];
       leave?: { from: string; to: string; note?: string }[];
       notes?: string;
       serviceIds: string[];
@@ -222,7 +222,7 @@ export class CatalogService {
       registrationNo?: string;
       about?: string;
       hours?: Record<string, [string, string] | string[] | null>;
-      breaks?: Record<string, [string, string] | string[] | null>;
+      breaks?: { day: string; from: string; to: string; note?: string }[];
       leave?: { from: string; to: string; note?: string }[];
       notes?: string;
     },
