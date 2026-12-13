@@ -39,10 +39,11 @@ export async function runDemoTurn(input: {
   customers: CustomerRow[];
   profile: Profile;
   faqs: Faq[];
+  resources: ResourceBrief[];
   tools: ToolService;
 }): Promise<AgentTurn> {
   const text = input.text.trim();
-  const state: TaskState = { ...input.state };
+  let state: TaskState = { ...input.state };
   const traces: ToolTrace[] = [];
   const call = async (name: ToolTrace["name"], args: Record<string, unknown>) => {
     const trace = await input.tools.execute(input.viewer, input.tenantId, input.conversationId, name, args);
@@ -52,9 +53,12 @@ export async function runDemoTurn(input: {
   };
 
   if (wantsHuman(text) && state.stage !== "confirm") {
-    state.flow = "handover";
-    await call("requestHumanHandover", { reason: "Customer asked for a staff member." });
-    return finish(input, state, traces, "I've asked a staff member to take over this conversation. Automated replies are paused.");
+    return handOver(input, state, traces, call, "Customer asked for a staff member.", "I've asked a staff member to take over this conversation. Automated replies are paused.");
+  }
+
+  if (state.stage === "done") {
+    const next = detectFlow(text);
+    state = next ? { flow: next } : {};
   }
 
   const flow = state.flow ?? detectFlow(text);
@@ -66,6 +70,20 @@ export async function runDemoTurn(input: {
 
 function finish(input: { industry: Industry }, state: TaskState, traces: ToolTrace[], reply: string): AgentTurn {
   return { reply, state, traces, mode: "demo" };
+}
+
+async function handOver(
+  input: Parameters<typeof runDemoTurn>[0],
+  state: TaskState,
+  traces: ToolTrace[],
+  call: (name: ToolTrace["name"], args: Record<string, unknown>) => Promise<ToolTrace>,
+  reason: string,
+  reply: string,
+) {
+  state.flow = "handover";
+  state.stage = "done";
+  await call("requestHumanHandover", { reason });
+  return finish(input, state, traces, reply);
 }
 
 async function bookingFlow(
@@ -86,6 +104,11 @@ async function bookingFlow(
     state.serviceId = service.id;
     state.serviceName = service.name;
   }
+  const resource = matchResource(text, input.resources);
+  if (resource) {
+    state.resourceId = resource.id;
+    state.resourceName = resource.name;
+  }
   const named = parseName(text);
   if (named) state.customerName = named;
   if (state.stage === "name" && !state.customerName && isLikelyName(text)) state.customerName = titleCase(text);
@@ -102,7 +125,14 @@ async function bookingFlow(
       confirmed: true,
     });
     if (!trace.ok || !trace.result || typeof trace.result !== "object" || !("reference" in trace.result)) {
-      return finish(input, state, traces, trace.error ?? "I couldn't save that booking. A staff member can take it from here.");
+      return handOver(
+        input,
+        state,
+        traces,
+        call,
+        trace.error ?? "The booking could not be saved.",
+        "I couldn't save that booking, so I've asked a staff member to take it from here.",
+      );
     }
     const booking = trace.result as { reference: string; startsAt: string; resourceName: string; serviceName: string };
     state.stage = "done";
@@ -116,7 +146,9 @@ async function bookingFlow(
 
   if (!state.serviceId) {
     state.stage = "service";
-    const names = input.services.map((item) => item.name).join(", ");
+    const names = input.services
+      .map((item) => `${item.name} (${item.duration_min} min, ₹${Math.round(item.price_cents / 100).toLocaleString("en-IN")})`)
+      .join(", ");
     const whenText = state.date ? ` on ${prettyDate(state.date, state.time)}` : "";
     return finish(input, state, traces, `Sure. Which service would you like${whenText}? We offer ${names}.`);
   }
@@ -132,6 +164,7 @@ async function bookingFlow(
     const trace = await call("checkAvailability", {
       serviceId: state.serviceId,
       serviceName: state.serviceName,
+      resourceId: state.resourceId,
       date: state.date,
       time: state.time,
       checkOut: state.checkOut,
@@ -142,15 +175,18 @@ async function bookingFlow(
         ? ((trace.result as { slots: { time?: string }[] }).slots.map((slot) => slot.time).filter(Boolean).slice(0, 3) as string[])
         : [];
       state.stage = "schedule";
+      if (!slots.length) {
+        return handOver(
+          input,
+          state,
+          traces,
+          call,
+          "No bookable time was available for the requested service.",
+          "I can't find a free time for that. I've asked a staff member to help.",
+        );
+      }
       state.resourceId = undefined;
-      return finish(
-        input,
-        state,
-        traces,
-        slots.length
-          ? `That time is taken. I can do ${slots.join(", ")} instead.`
-          : "That time is not available. Try another day or time.",
-      );
+      return finish(input, state, traces, `That time is not free. I can do ${slots.join(", ")} instead.`);
     }
   }
   if (!state.customerName && !state.customerId) {
@@ -188,7 +224,16 @@ async function rescheduleFlow(
       ? ((trace.result as { appointments: { id: string; reference: string; service_name: string }[] }).appointments)
       : [];
     const match = appointments[0];
-    if (!match) return finish(input, state, traces, "I couldn't find an upcoming booking under that name.");
+    if (!match) {
+      return handOver(
+        input,
+        state,
+        traces,
+        call,
+        "No upcoming booking matched the reschedule request.",
+        "I couldn't find an upcoming booking to move, so I've asked a staff member to help.",
+      );
+    }
     state.appointmentId = match.id;
     state.appointmentReference = match.reference;
     state.serviceName = match.service_name;
@@ -200,7 +245,9 @@ async function rescheduleFlow(
       time: state.time,
       confirmed: true,
     });
-    if (!trace.ok) return finish(input, state, traces, trace.error ?? "I couldn't move that booking.");
+    if (!trace.ok) {
+      return handOver(input, state, traces, call, trace.error ?? "The booking could not be moved.", "I couldn't move that booking, so I've asked a staff member to help.");
+    }
     const reference = (trace.result as { reference?: string }).reference ?? state.appointmentReference;
     state.stage = "done";
     return finish(input, state, traces, `Done. ${reference} is now ${prettyDate(state.date, state.time)}. The booking list is updated.`);
@@ -233,14 +280,26 @@ async function cancelFlow(
   if (!state.appointmentId) {
     const trace = await call("getAppointmentDetails", { customerName: state.customerName ?? "" });
     const appointments = ((trace.result as { appointments?: { id: string; reference: string; service_name: string }[] })?.appointments) ?? [];
-    if (!appointments[0]) return finish(input, state, traces, "I couldn't find an upcoming booking to cancel. Whose booking is it?");
+    if (!appointments[0]) {
+      if (!state.customerName) return finish(input, state, traces, "I couldn't find an upcoming booking to cancel. Whose booking is it?");
+      return handOver(
+        input,
+        state,
+        traces,
+        call,
+        `No upcoming booking was found for ${state.customerName}.`,
+        `I couldn't find an upcoming booking for ${state.customerName}, so I've asked a staff member to help.`,
+      );
+    }
     state.appointmentId = appointments[0].id;
     state.appointmentReference = appointments[0].reference;
     state.serviceName = appointments[0].service_name;
   }
   if (state.stage === "confirm" && isYes(text)) {
     const trace = await call("cancelAppointment", { appointmentId: state.appointmentId, confirmed: true });
-    if (!trace.ok) return finish(input, state, traces, trace.error ?? "I couldn't cancel that booking.");
+    if (!trace.ok) {
+      return handOver(input, state, traces, call, trace.error ?? "The booking could not be cancelled.", "I couldn't cancel that booking, so I've asked a staff member to help.");
+    }
     state.stage = "done";
     return finish(input, state, traces, `${state.appointmentReference} is cancelled. The change is saved.`);
   }
@@ -261,8 +320,14 @@ async function faqFlow(
   const resources = ((info.result as { resources?: ResourceBrief[] } | undefined)?.resources) ?? [];
   const answer = answerFromKnowledge(text, input.profile, input.faqs, input.services, resources);
   if (!answer) {
-    await call("requestHumanHandover", { reason: "The question is not covered by approved business information." });
-    return finish(input, state, traces, "I don't have that in the approved business information. I've asked a staff member to help.");
+    return handOver(
+      input,
+      state,
+      traces,
+      call,
+      "The question is not covered by approved business information.",
+      "I don't have that in the approved business information. I've asked a staff member to help.",
+    );
   }
   state.stage = "done";
   return finish(input, state, traces, answer);
@@ -280,6 +345,12 @@ function answerFromKnowledge(text: string, profile: Profile, faqs: Faq[], servic
   }
   if (/\b(where|located|address|location)\b/.test(lower)) {
     parts.push(`${profile.legal_name} is at ${profile.address}, ${profile.city}.`);
+  }
+  if (/\b(service|services|offer|treatment|menu)\b/.test(lower)) {
+    const list = services
+      .map((service) => `${service.name} (${service.duration_min} min, ₹${Math.round(service.price_cents / 100).toLocaleString("en-IN")})`)
+      .join(", ");
+    if (list) parts.push(`We offer ${list}.`);
   }
   if (/\b(how much|price|cost|rate|charge)\b/.test(lower)) {
     const service = matchService(text, services);
@@ -348,6 +419,13 @@ function wantsHuman(text: string) {
 
 function isYes(text: string) {
   return /\b(yes|yeah|yep|confirm|go ahead|book it|please do|that is correct|that's right)\b/i.test(text);
+}
+
+function matchResource(text: string, resources: ResourceBrief[]) {
+  const lower = text.toLowerCase();
+  return resources
+    .filter((resource) => resource.active && lower.includes(resource.name.toLowerCase()))
+    .sort((left, right) => right.name.length - left.name.length)[0];
 }
 
 function matchService(text: string, services: ServiceRow[]) {

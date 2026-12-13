@@ -77,6 +77,7 @@ export class Orchestrator {
     );
     const prior = history.reverse().slice(0, -1);
     let turn;
+    try {
     if (mode === "live") {
       turn = await runGeminiTurn({
         viewer,
@@ -110,8 +111,19 @@ export class Orchestrator {
           hours: {},
         },
         faqs,
+        resources: await listResourceBriefs(tenantId),
         tools: this.tools,
       });
+    }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "The agent could not complete the request.";
+      const trace = await this.tools.execute(viewer, tenantId, conversationId, "requestHumanHandover", { reason });
+      turn = {
+        reply: "I couldn't finish that, so I've asked a staff member to take over.",
+        state: { flow: "handover" as const, stage: "done" as const },
+        traces: [trace],
+        mode,
+      };
     }
     for (const trace of turn.traces) {
       await sql(
@@ -166,7 +178,7 @@ function allow(sub: string) {
 }
 
 function summarize(state: TaskState) {
-  if (state.flow === "handover") return "Customer asked for a staff member. AI replies are paused.";
+  if (state.flow === "handover") return "Handed to a staff member. AI replies are paused.";
   if (state.appointmentReference && state.stage === "done" && state.flow === "cancel") {
     return `${state.appointmentReference} was cancelled by the agent.`;
   }

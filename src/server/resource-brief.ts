@@ -7,6 +7,7 @@ export type LeaveSpan = { from: string; to: string; note: string };
 export type BreakSpan = { day: string; from: string; to: string; note: string };
 
 export type ResourceBrief = {
+  id: string;
   name: string;
   kind: string;
   active: boolean;
@@ -62,7 +63,7 @@ export function storedResourceMeta(input: {
 
 export async function listResourceBriefs(tenantId: string): Promise<ResourceBrief[]> {
   const rows = await sql(
-    `select r.name, r.kind, r.capacity, r.active, r.meta, s.name as staff_name,
+    `select r.id, r.name, r.kind, r.capacity, r.active, r.meta, s.name as staff_name,
             dp.specialty, dp.registration_no,
             coalesce((
               select json_agg(json_build_object(
@@ -84,6 +85,7 @@ export async function listResourceBriefs(tenantId: string): Promise<ResourceBrie
   return rows.map((row) => {
     const meta = readResourceMeta(row.meta);
     return {
+      id: String(row.id ?? ""),
       name: String(row.name ?? ""),
       kind: String(row.kind ?? ""),
       active: row.active !== false,

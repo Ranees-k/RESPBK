@@ -124,4 +124,65 @@ describe("clinic agent booking", () => {
     expect(saved[0]?.status).toBe("confirmed");
     expect(fourth.reply).toContain(saved[0]!.reference);
   });
+
+  it("cancels that appointment after the customer confirms", async () => {
+    const ask = await orchestrator.customerTurn(viewer, tenantId, conversationId, "Cancel Ananya Iyer's appointment.", "demo");
+    expect(ask.reply?.toLowerCase()).toContain("confirm");
+    expect(ask.traces.some((trace) => trace.name === "cancelAppointment")).toBe(false);
+
+    const yes = await orchestrator.customerTurn(viewer, tenantId, conversationId, "Yes, cancel it.", "demo");
+    expect(yes.reply?.toLowerCase()).toContain("cancelled");
+    const saved = await sql<{ status: string }>(
+      `select a.status from appointments a join customers c on c.id = a.customer_id
+       where a.tenant_id = $1 and c.name = 'Ananya Iyer'`,
+      [tenantId],
+    );
+    expect(saved[0]?.status).toBe("cancelled");
+  });
+
+  it("does not offer a time that falls inside a break", async () => {
+    const days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+    await sql(`update resources set meta = $2::jsonb where tenant_id = $1`, [
+      tenantId,
+      JSON.stringify({ breaks: days.map((day) => ({ day, from: "12:00", to: "12:30", note: "Lunch" })) }),
+    ]);
+    const chat = await sql<{ id: string }>(
+      `insert into conversations (tenant_id, channel, status, subject) values ($1, 'web', 'ai_handling', 'Break check') returning id`,
+      [tenantId],
+    );
+    await sql(`insert into conversation_states (conversation_id, task) values ($1, '{}'::jsonb)`, [chat[0]!.id]);
+    await orchestrator.customerTurn(viewer, tenantId, chat[0]!.id, "I need a dental appointment tomorrow at 12 PM.", "demo");
+    const turn = await orchestrator.customerTurn(viewer, tenantId, chat[0]!.id, "Dental consultation.", "demo");
+    const availability = turn.traces.find((trace) => trace.name === "checkAvailability");
+    const result = availability?.result as { available?: boolean; slots?: { time: string }[] } | undefined;
+    expect(availability?.ok).toBe(true);
+    expect(result?.available).toBe(false);
+    expect(result?.slots?.some((slot) => slot.time === "12:00")).toBe(false);
+    expect(turn.reply?.toLowerCase()).toMatch(/not free/);
+    expect(turn.reply).toMatch(/11:30|12:30/);
+    expect(turn.traces.some((trace) => trace.name === "requestHumanHandover")).toBe(false);
+  });
+
+  it("hands an unresolved question to a staff member", async () => {
+    const chat = await sql<{ id: string }>(
+      `insert into conversations (tenant_id, channel, status, subject) values ($1, 'web', 'ai_handling', 'Unknown question') returning id`,
+      [tenantId],
+    );
+    await sql(`insert into conversation_states (conversation_id, task) values ($1, '{}'::jsonb)`, [chat[0]!.id]);
+    const turn = await orchestrator.customerTurn(
+      viewer,
+      tenantId,
+      chat[0]!.id,
+      "Please file my insurance claim from 2019.",
+      "demo",
+    );
+    expect(turn.traces.some((trace) => trace.name === "requestHumanHandover" && trace.ok)).toBe(true);
+    expect(turn.reply?.toLowerCase()).toContain("staff member");
+    const row = await sql<{ status: string; ai_paused: boolean }>(
+      `select status, ai_paused from conversations where id = $1`,
+      [chat[0]!.id],
+    );
+    expect(row[0]?.status).toBe("waiting_staff");
+    expect(row[0]?.ai_paused).toBe(true);
+  });
 });

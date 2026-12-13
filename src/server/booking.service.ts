@@ -3,6 +3,7 @@ import { SOURCE_LABELS } from "../shared/industry.js";
 import { one, sql, withTransaction, type Sql } from "./db.js";
 import { RealtimeService } from "./realtime.service.js";
 import { TenantService, type TenantRecord } from "./tenant.service.js";
+import { readResourceMeta, type BreakSpan, type LeaveSpan } from "./resource-brief.js";
 import { addDays, minutesOf, timeOf, weekdayIndex, zonedToUtc } from "./time.js";
 import type { Viewer } from "./viewer.js";
 
@@ -113,13 +114,14 @@ export class BookingService {
       [tenantId],
     );
     const hours = profile?.hours ?? {};
+    const resources = await this.candidateResources(tenantId, service.id, query.resourceId);
     if (query.checkOut || tenant.industry === "hotel") {
       const checkIn = query.date;
       const checkOut = query.checkOut ?? addDays(query.date, 1);
-      const resources = await this.candidateResources(tenantId, service.id, query.resourceId);
       const open = [];
       for (const resource of resources) {
         const range = stayRange(checkIn, checkOut, tenant.timezone);
+        if (this.leaveCovers(readResourceMeta(resource.meta).leave, stayDates(range.start, range.end, tenant.timezone))) continue;
         const count = await this.overlapCount(sql, tenantId, resource.id, range.start, range.end);
         if (count < resource.capacity) {
           open.push({ resourceId: resource.id, resourceName: resource.name, date: checkIn, checkOut });
@@ -129,29 +131,36 @@ export class BookingService {
     }
     if (!query.date) throw new BadRequestException("Choose a date");
     const duration = service.duration_min > 0 ? service.duration_min : 60;
-    const resources = await this.candidateResources(tenantId, service.id, query.resourceId);
     const dayKey = WEEKDAYS[weekdayIndex(query.date, tenant.timezone)] ?? "mon";
-    const window = hours[dayKey];
-    if (!window) return { date: query.date, closed: true, slots: [], available: false };
-    const slots = [];
-    for (let minute = minutesOf(window[0]); minute + duration <= minutesOf(window[1]); minute += 30) {
-      const time = timeOf(minute);
-      if (query.time && time !== query.time) continue;
-      const start = zonedToUtc(query.date, time, tenant.timezone);
-      const end = new Date(start.getTime() + duration * 60_000);
-      for (const resource of resources) {
+    const slots: { time: string; resourceId: string; resourceName: string; available: boolean }[] = [];
+    for (const resource of resources) {
+      const meta = readResourceMeta(resource.meta);
+      const window = meta.hours[dayKey] ?? hours[dayKey];
+      if (!window || this.leaveCovers(meta.leave, [query.date])) continue;
+      for (let minute = minutesOf(window[0]); minute + duration <= minutesOf(window[1]); minute += 30) {
+        const time = timeOf(minute);
+        if (this.hitsBreak(meta.breaks, dayKey, minute, minute + duration)) continue;
+        const start = zonedToUtc(query.date, time, tenant.timezone);
+        const end = new Date(start.getTime() + duration * 60_000);
         const count = await this.overlapCount(sql, tenantId, resource.id, start, end);
-        if (count < resource.capacity) {
-          slots.push({ time, resourceId: resource.id, resourceName: resource.name, available: true });
-          break;
-        }
+        if (count < resource.capacity) slots.push({ time, resourceId: resource.id, resourceName: resource.name, available: true });
       }
     }
+    const target = query.time ? minutesOf(query.time) : null;
+    slots.sort((left, right) => {
+      if (target === null) return left.time.localeCompare(right.time) || left.resourceName.localeCompare(right.resourceName);
+      const distance = Math.abs(minutesOf(left.time) - target) - Math.abs(minutesOf(right.time) - target);
+      return distance || left.time.localeCompare(right.time);
+    });
+    const offered = query.resourceId
+      ? slots
+      : slots.filter((slot, index) => slots.findIndex((item) => item.time === slot.time) === index);
+    const businessClosed = !hours[dayKey] && offered.length === 0;
     return {
       date: query.date,
-      closed: false,
-      slots,
-      available: query.time ? slots.some((slot) => slot.time === query.time) : slots.length > 0,
+      closed: businessClosed,
+      slots: offered,
+      available: query.time ? offered.some((slot) => slot.time === query.time) : offered.length > 0,
     };
   }
 
@@ -292,29 +301,33 @@ export class BookingService {
     end: Date,
     ignoreId?: string,
   ) {
-    if (tenant.industry !== "hotel") {
+    const resourceHours = await one<{ meta: unknown }>(q, `select meta from resources where id = $1 and tenant_id = $2`, [
+      resourceId,
+      tenant.id,
+    ]);
+    const meta = readResourceMeta(resourceHours?.meta);
+    if (tenant.industry === "hotel") {
+      if (this.leaveCovers(meta.leave, stayDates(start, end, tenant.timezone))) {
+        throw new BadRequestException("That room is unavailable for those dates");
+      }
+    } else {
       const profile = await one<{ hours: Hours }>(q, `select hours from business_profiles where tenant_id = $1`, [
         tenant.id,
       ]);
-      const date = new Intl.DateTimeFormat("en-CA", {
-        timeZone: tenant.timezone,
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-      }).format(start);
-      const time = new Intl.DateTimeFormat("en-GB", {
-        timeZone: tenant.timezone,
-        hour: "2-digit",
-        minute: "2-digit",
-        hourCycle: "h23",
-      }).format(start);
+      const date = zoneDate(start, tenant.timezone);
+      const clock = zoneClock(start, tenant.timezone);
       const dayKey = WEEKDAYS[weekdayIndex(date, tenant.timezone)] ?? "mon";
       const window = profile?.hours?.[dayKey];
       const duration = Math.round((end.getTime() - start.getTime()) / 60_000);
-      if (!window) throw new BadRequestException("The business is closed then");
-      const clock = time.length > 5 ? time.slice(0, 5) : time;
-      if (minutesOf(clock) < minutesOf(window[0]) || minutesOf(clock) + duration > minutesOf(window[1])) {
-        throw new BadRequestException("That time is outside opening hours");
+      const own = meta.hours[dayKey];
+      const effective = own ?? window;
+      if (this.leaveCovers(meta.leave, [date])) throw new BadRequestException("That person is on leave then");
+      if (!effective) throw new BadRequestException("The business is closed then");
+      if (minutesOf(clock) < minutesOf(effective[0]) || minutesOf(clock) + duration > minutesOf(effective[1])) {
+        throw new BadRequestException(own ? "That time is outside their hours" : "That time is outside opening hours");
+      }
+      if (this.hitsBreak(meta.breaks, dayKey, minutesOf(clock), minutesOf(clock) + duration)) {
+        throw new BadRequestException("That time is during a break");
       }
     }
     const resource = await one<{ id: string; capacity: number }>(
@@ -348,24 +361,49 @@ export class BookingService {
   }
 
   private async firstFreeResource(q: Sql, tenantId: string, serviceId: string, start: Date, end: Date) {
-    const resources = await q<{ id: string; capacity: number }>(
-      `select r.id, r.capacity
+    const resources = await q<{ id: string; capacity: number; meta: unknown }>(
+      `select r.id, r.capacity, r.meta
        from resources r
        join service_resources sr on sr.resource_id = r.id
        where r.tenant_id = $1 and sr.service_id = $2 and r.active = true
        order by r.name`,
       [tenantId, serviceId],
     );
+    const tenant = await one<{ timezone: string; industry: string }>(q, `select timezone, industry from tenants where id = $1`, [tenantId]);
+    const profile = await one<{ hours: Hours }>(q, `select hours from business_profiles where tenant_id = $1`, [tenantId]);
     for (const resource of resources) {
+      if (tenant && !this.rangeAllowed(tenant.industry, tenant.timezone, profile?.hours ?? {}, resource.meta, start, end)) continue;
       const count = await this.overlapCount(q, tenantId, resource.id, start, end);
       if (count < Number(resource.capacity)) return resource.id;
     }
     return undefined;
   }
 
+  private rangeAllowed(industry: string, timezone: string, hours: Hours, metaValue: unknown, start: Date, end: Date) {
+    const meta = readResourceMeta(metaValue);
+    if (industry === "hotel") return !this.leaveCovers(meta.leave, stayDates(start, end, timezone));
+    const date = zoneDate(start, timezone);
+    const time = zoneClock(start, timezone);
+    const dayKey = WEEKDAYS[weekdayIndex(date, timezone)] ?? "mon";
+    const duration = Math.round((end.getTime() - start.getTime()) / 60_000);
+    const window = meta.hours[dayKey] ?? hours[dayKey];
+    if (!window || this.leaveCovers(meta.leave, [date])) return false;
+    const minute = minutesOf(time);
+    if (minute < minutesOf(window[0]) || minute + duration > minutesOf(window[1])) return false;
+    return !this.hitsBreak(meta.breaks, dayKey, minute, minute + duration);
+  }
+
+  private leaveCovers(leave: LeaveSpan[], dates: string[]) {
+    return dates.some((date) => leave.some((span) => date >= span.from && date <= span.to));
+  }
+
+  private hitsBreak(breaks: BreakSpan[], day: string, start: number, end: number) {
+    return breaks.some((span) => span.day === day && start < minutesOf(span.to) && end > minutesOf(span.from));
+  }
+
   private async candidateResources(tenantId: string, serviceId: string, resourceId?: string) {
-    return sql<{ id: string; name: string; capacity: number }>(
-      `select r.id, r.name, r.capacity
+    return sql<{ id: string; name: string; capacity: number; meta: unknown }>(
+      `select r.id, r.name, r.capacity, r.meta
        from resources r
        join service_resources sr on sr.resource_id = r.id
        where r.tenant_id = $1 and sr.service_id = $2 and r.active = true
@@ -432,6 +470,26 @@ export class BookingService {
       [tenantId, actor, action, entityId, JSON.stringify(detail)],
     );
   }
+}
+
+function zoneDate(value: Date, timeZone: string) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(value);
+}
+
+function zoneClock(value: Date, timeZone: string) {
+  const time = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(value);
+  return time.length > 5 ? time.slice(0, 5) : time;
+}
+
+function stayDates(start: Date, end: Date, timeZone: string) {
+  const dates: string[] = [];
+  let cursor = zoneDate(start, timeZone);
+  const last = zoneDate(new Date(end.getTime() - 1), timeZone);
+  while (cursor <= last && dates.length < 60) {
+    dates.push(cursor);
+    cursor = addDays(cursor, 1);
+  }
+  return dates;
 }
 
 function stayRange(checkIn: string, checkOut: string, timeZone: string) {
