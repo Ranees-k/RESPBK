@@ -12,8 +12,10 @@ import { InsightsService } from "./insights.service.js";
 import { RealtimeService } from "./realtime.service.js";
 import { SeedService } from "./seed.service.js";
 import { TenantService } from "./tenant.service.js";
+import { VoiceModule } from "./voice/voice.module.js";
 
 @Module({
+  imports: [VoiceModule],
   controllers: [ApiController],
   providers: [
     TenantService,

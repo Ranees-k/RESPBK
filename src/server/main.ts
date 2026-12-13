@@ -7,6 +7,7 @@ import { AppModule } from "./app.module.js";
 import { AuthService } from "./auth.service.js";
 import { RealtimeService } from "./realtime.service.js";
 import { SeedService } from "./seed.service.js";
+import { VoiceGateway } from "./voice/voice.gateway.js";
 import { findTenant, isUuid } from "./tenant.service.js";
 import type { Viewer } from "./viewer.js";
 
@@ -28,6 +29,7 @@ async function bootstrap() {
   const realtime = app.get(RealtimeService);
   const io = new Server(app.getHttpServer(), { path: "/socket.io" });
   realtime.attach(io);
+  app.get(VoiceGateway).attach(io, auth);
   io.use(async (socket, next) => {
     const siteHeader = socket.request.headers["sec-fetch-site"];
     const site = Array.isArray(siteHeader) ? siteHeader[0] : siteHeader;
