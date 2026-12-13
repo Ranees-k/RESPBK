@@ -1,4 +1,5 @@
 import type { Industry } from "../../shared/industry.js";
+import { formatHours, type ResourceBrief } from "../resource-brief.js";
 import { addDays, parseName, parseSchedule } from "../time.js";
 import { patchFromTrace, type ToolService } from "./tools.js";
 import type { AgentTurn, TaskState, ToolTrace } from "./types.js";
@@ -257,7 +258,8 @@ async function faqFlow(
   state.flow = "faq";
   const info = await call("getBusinessInformation", {});
   if (!info.ok) return finish(input, state, traces, "I can't read the business profile right now.");
-  const answer = answerFromKnowledge(text, input.profile, input.faqs, input.services);
+  const resources = ((info.result as { resources?: ResourceBrief[] } | undefined)?.resources) ?? [];
+  const answer = answerFromKnowledge(text, input.profile, input.faqs, input.services, resources);
   if (!answer) {
     await call("requestHumanHandover", { reason: "The question is not covered by approved business information." });
     return finish(input, state, traces, "I don't have that in the approved business information. I've asked a staff member to help.");
@@ -266,7 +268,7 @@ async function faqFlow(
   return finish(input, state, traces, answer);
 }
 
-function answerFromKnowledge(text: string, profile: Profile, faqs: Faq[], services: ServiceRow[]) {
+function answerFromKnowledge(text: string, profile: Profile, faqs: Faq[], services: ServiceRow[], resources: ResourceBrief[] = []) {
   const lower = text.toLowerCase();
   const parts: string[] = [];
   if (/\b(hour|open|opening|close|timing)\b/.test(lower)) {
@@ -290,12 +292,24 @@ function answerFromKnowledge(text: string, profile: Profile, faqs: Faq[], servic
   if (/\b(cancel|policy|notice)\b/.test(lower) && !looksLikeBooking(lower)) {
     parts.push(profile.policies);
   }
+  const named = resources.filter((resource) => lower.includes(resource.name.toLowerCase()));
+  const asksForResources = /\b(doctor|doctors|who|staff|room|rooms|trainer|resource)\b/.test(lower);
+  const chosen = named.length > 0 ? named : asksForResources ? resources.filter((resource) => resource.active) : [];
+  if (chosen.length > 0) parts.push(chosen.map(describeResource).join(" "));
   if (parts.length > 0) return parts.join(" ");
   const scored = faqs
     .map((faq) => ({ faq, score: tokenScore(lower, faq.question) }))
     .sort((a, b) => b.score - a.score);
   if ((scored[0]?.score ?? 0) >= 2) return scored[0]!.faq.answer;
   return undefined;
+}
+
+function describeResource(resource: ResourceBrief) {
+  const hours = formatHours(resource.hours);
+  const services = resource.services.map((service) => service.name).join(", ");
+  const about = resource.about ? ` ${resource.about}` : "";
+  const schedule = hours ? ` Hours: ${hours}.` : " Hours follow the business.";
+  return `${resource.name} (${resource.specialty || resource.kind}).${about}${services ? ` Services: ${services}.` : ""}${schedule}`;
 }
 
 function describeDay(day: string, hours: Record<string, [string, string] | null>) {

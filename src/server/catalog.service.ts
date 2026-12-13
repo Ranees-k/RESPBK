@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { TOOL_NAMES } from "../shared/industry.js";
 import { one, sql, withTransaction, type Sql } from "./db.js";
+import { readResourceMeta, storedResourceMeta } from "./resource-brief.js";
 import { TenantService } from "./tenant.service.js";
 import type { Viewer } from "./viewer.js";
 
@@ -151,6 +152,8 @@ export class CatalogService {
       staffId?: string | null;
       specialty?: string;
       registrationNo?: string;
+      about?: string;
+      hours?: Record<string, [string, string] | string[] | null>;
       serviceIds: string[];
       newServices?: { name: string; durationMin: number; priceCents: number }[];
       fields?: { key: string; value: string }[];
@@ -191,7 +194,7 @@ export class CatalogService {
         `insert into resources (tenant_id, staff_id, name, kind, capacity, meta)
          values ($1, $2, $3, $4, $5, $6::jsonb)
          returning id`,
-        [tenantId, staffId, input.name, input.kind, capacity, JSON.stringify(fields)],
+        [tenantId, staffId, input.name, input.kind, capacity, storedResourceMeta(input)],
       );
       for (const serviceId of serviceIds) {
         await q(`insert into service_resources (service_id, resource_id) values ($1, $2)`, [serviceId, created!.id]);
@@ -214,6 +217,8 @@ export class CatalogService {
       fields?: { key: string; value: string }[];
       specialty?: string;
       registrationNo?: string;
+      about?: string;
+      hours?: Record<string, [string, string] | string[] | null>;
     },
   ) {
     const tenant = await this.tenants.get(viewer, tenantId);
@@ -243,7 +248,7 @@ export class CatalogService {
       if (serviceIds.length === 0) throw new BadRequestException("Choose or add at least one service");
       await q(
         `update resources set name = $3, kind = $4, capacity = $5, meta = $6::jsonb where id = $1 and tenant_id = $2`,
-        [resourceId, tenantId, input.name, input.kind, capacity, JSON.stringify(fields)],
+        [resourceId, tenantId, input.name, input.kind, capacity, storedResourceMeta(input)],
       );
       await q(`delete from service_resources where resource_id = $1`, [resourceId]);
       for (const serviceId of serviceIds) {
@@ -342,7 +347,9 @@ export class CatalogService {
         category: item.category,
         floor: item.floor,
         beds: item.beds,
-        meta: presentMeta(item.meta),
+        meta: readResourceMeta(item.meta).fields,
+        about: readResourceMeta(item.meta).about,
+        hours: readResourceMeta(item.meta).hours,
         serviceNames: presentNames(item.service_names),
         serviceIds: presentNames(item.service_ids),
         active: item.active !== false,

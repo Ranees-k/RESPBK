@@ -4,6 +4,7 @@ import type { Viewer } from "../viewer.js";
 import { asPcmChunk, safeVoiceError } from "./audio.js";
 import { connectGeminiLive, geminiLiveConfigured, logVoiceFailure, type LiveConnection } from "./gemini-live.js";
 import { receptionistPrompt } from "./prompt.js";
+import { clinicHours, formatResourceKnowledge, listResourceBriefs } from "../resource-brief.js";
 
 const MAX_SESSIONS = 12;
 
@@ -68,11 +69,13 @@ export class VoiceSessionService {
     }
     let failed = false;
     try {
+      const knowledge = await resourceKnowledge(tenantId);
       const live = await this.deps.connect(
         receptionistPrompt({
           businessName: tenant.name,
           industry: tenant.industry,
           timezone: tenant.timezone,
+          resourceKnowledge: knowledge,
         }),
         {
           onOpen: () => {},
@@ -148,6 +151,15 @@ export class VoiceSessionService {
       logVoiceFailure(error);
     }
     if (message) session.emit.ended(message);
+  }
+}
+
+async function resourceKnowledge(tenantId: string) {
+  try {
+    const [hours, resources] = await Promise.all([clinicHours(tenantId), listResourceBriefs(tenantId)]);
+    return formatResourceKnowledge(hours, resources);
+  } catch {
+    return "";
   }
 }
 

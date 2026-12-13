@@ -2,6 +2,7 @@ export type ReceptionistContext = {
   businessName: string;
   industry: string;
   timezone: string;
+  resourceKnowledge?: string;
 };
 
 export function receptionistPrompt(context: ReceptionistContext) {
@@ -17,6 +18,8 @@ export function receptionistPrompt(context: ReceptionistContext) {
     "You are a conversation, not the booking book. Never say a booking, reschedule, or cancellation has been saved, and never invent a reference number, price, or free slot.",
     "When someone asks for a time, acknowledge it, ask what they need and which time suits them, and say the desk will confirm it.",
     "If you do not know something, say so and offer to have a colleague follow up.",
+    "Use the resource records below for who is available, what they do, their prices, their own hours, and any extra details. When a resource lists its own hours, those hours apply to that resource. When it says it uses the business hours, use the business hours. Do not offer a disabled resource.",
+    context.resourceKnowledge?.trim() || "Resources: none on file.",
     "Keep each reply to one or two short spoken sentences.",
     "Example:",
     "Caller: നാളെ ഒരു appointment കിട്ടുമോ?",

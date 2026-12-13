@@ -1,6 +1,7 @@
 import { Injectable } from "@nestjs/common";
 import type { ToolName } from "../../shared/industry.js";
 import { one, sql } from "../db.js";
+import { listResourceBriefs } from "../resource-brief.js";
 import { BookingService } from "../booking.service.js";
 import { TenantService } from "../tenant.service.js";
 import type { Viewer } from "../viewer.js";
@@ -62,7 +63,8 @@ export class ToolService {
          where c.tenant_id = $1 and d.status = 'approved' order by c.position`,
         [tenantId],
       );
-      return { profile, faqs, services, approvedNotes: notes.map((row) => row.content), timezone: tenant.timezone };
+      const resources = await listResourceBriefs(tenantId);
+      return { profile, faqs, services, resources, approvedNotes: notes.map((row) => row.content), timezone: tenant.timezone };
     }
     if (name === "getCustomerDetails") {
       const lookup = String(args.name ?? args.phone ?? "").trim();

@@ -106,6 +106,8 @@ export const resourceSchema = z
     capacity: z.number().int().min(1).max(500).default(1),
     specialty: z.string().trim().max(80).default(""),
     registrationNo: z.string().trim().max(80).default(""),
+    about: z.string().trim().max(800).default(""),
+    hours: z.record(z.tuple([z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/), z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/)]).nullable()).default({}),
     staffId: z
       .union([z.string().uuid(), z.literal(""), z.null()])
       .optional()

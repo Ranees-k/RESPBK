@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
 import { one, sql } from "../db.js";
+import { listResourceBriefs } from "../resource-brief.js";
 import { RealtimeService } from "../realtime.service.js";
 import { TenantService } from "../tenant.service.js";
 import type { Viewer } from "../viewer.js";
@@ -85,7 +86,7 @@ export class Orchestrator {
         text,
         state: stateRow?.task ?? {},
         history: prior,
-        knowledge: { profile, faqs, services },
+        knowledge: { resources: await listResourceBriefs(tenantId), profile, faqs, services },
         tools: this.tools,
       });
       turn = { ...turn, mode: "live" as const };

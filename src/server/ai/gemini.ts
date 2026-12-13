@@ -11,7 +11,7 @@ type Part =
 type Content = { role: "user" | "model"; parts: Part[] };
 
 const declarations = [
-  ["getBusinessInformation", "Read approved business profile, FAQs, services, prices, hours, and policies.", {}],
+  ["getBusinessInformation", "Read the approved profile, FAQs, services, and every resource, including its description, weekly hours, services, prices, and extra details.", {}],
   ["getCustomerDetails", "Find a customer in this workspace by name or phone.", { name: "string", phone: "string" }],
   ["checkAvailability", "Check whether a service can be booked. Does not create a booking.", { serviceName: "string", serviceId: "string", date: "string", time: "string", checkOut: "string" }],
   ["createAppointment", "Create a booking only after the customer has explicitly confirmed.", { serviceId: "string", resourceId: "string", customerName: "string", date: "string", time: "string", checkOut: "string", confirmed: "boolean" }],
@@ -98,6 +98,7 @@ async function generate(model: string, key: string, contents: Content[], input: 
               "Never claim a booking, reschedule, or cancellation succeeded unless the matching tool returned a saved reference.",
               "Ask the customer to confirm before createAppointment, rescheduleAppointment, or cancelAppointment, and pass confirmed:true only after they agree.",
               "If the answer is not in the approved information, call requestHumanHandover.",
+              "Each resource record includes its description, weekly hours, services, prices, and extra details. When a resource has its own hours, use those. When it does not, use the business profile hours. Do not offer a disabled resource.",
               `Current time zone: ${input.timezone}.`,
               `Structured task state: ${JSON.stringify(state)}`,
               `Approved business information: ${JSON.stringify(input.knowledge).slice(0, 12000)}`,
