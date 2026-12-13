@@ -293,7 +293,7 @@ function answerFromKnowledge(text: string, profile: Profile, faqs: Faq[], servic
     parts.push(profile.policies);
   }
   const named = resources.filter((resource) => lower.includes(resource.name.toLowerCase()));
-  const asksForResources = /\b(doctor|doctors|who|staff|room|rooms|trainer|resource)\b/.test(lower);
+  const asksForResources = /\b(doctor|doctors|who|staff|room|rooms|trainer|resource|break|breaks|leave|timing)\b/.test(lower);
   const chosen = named.length > 0 ? named : asksForResources ? resources.filter((resource) => resource.active) : [];
   if (chosen.length > 0) parts.push(chosen.map(describeResource).join(" "));
   if (parts.length > 0) return parts.join(" ");
@@ -308,8 +308,11 @@ function describeResource(resource: ResourceBrief) {
   const hours = formatHours(resource.hours);
   const services = resource.services.map((service) => service.name).join(", ");
   const about = resource.about ? ` ${resource.about}` : "";
-  const schedule = hours ? ` Hours: ${hours}.` : " Hours follow the business.";
-  return `${resource.name} (${resource.specialty || resource.kind}).${about}${services ? ` Services: ${services}.` : ""}${schedule}`;
+  const schedule = hours ? ` Timing: ${hours}.` : " Timing follows the business.";
+  const breaks = formatHours(resource.breaks);
+  const leave = resource.leave.map((span) => `${span.from} to ${span.to}${span.note ? ` (${span.note})` : ""}`).join("; ");
+  const notes = resource.notes ? ` Other details: ${resource.notes}.` : "";
+  return `${resource.name} (${resource.specialty || resource.kind}).${about}${services ? ` Services: ${services}.` : ""}${schedule}${breaks ? ` Break: ${breaks}.` : ""}${leave ? ` Leave: ${leave}.` : ""}${notes}`;
 }
 
 function describeDay(day: string, hours: Record<string, [string, string] | null>) {

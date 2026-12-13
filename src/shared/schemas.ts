@@ -108,6 +108,18 @@ export const resourceSchema = z
     registrationNo: z.string().trim().max(80).default(""),
     about: z.string().trim().max(800).default(""),
     hours: z.record(z.tuple([z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/), z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/)]).nullable()).default({}),
+    breaks: z.record(z.tuple([z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/), z.string().regex(/^([01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/)]).nullable()).default({}),
+    leave: z
+      .array(
+        z.object({
+          from: z.string().default(""),
+          to: z.string().default(""),
+          note: z.string().trim().max(160).default(""),
+        }),
+      )
+      .max(20)
+      .default([]),
+    notes: z.string().trim().max(800).default(""),
     staffId: z
       .union([z.string().uuid(), z.literal(""), z.null()])
       .optional()
@@ -169,6 +181,25 @@ export const resourceSchema = z
       }
       seen.add(key);
     });
+    value.leave.forEach((row, index) => {
+      if (row.from === "" && row.to === "" && row.note === "") return;
+      const dated = /^\d{4}-\d{2}-\d{2}$/;
+      if (!dated.test(row.from) || !dated.test(row.to)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Enter a start and end date for each leave",
+          path: ["leave", index, row.from === "" ? "from" : "to"],
+        });
+        return;
+      }
+      if (row.to < row.from) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Leave ends before it starts",
+          path: ["leave", index, "to"],
+        });
+      }
+    });
   })
   .transform((value) => ({
     ...value,
@@ -181,6 +212,7 @@ export const resourceSchema = z
         priceCents: service.priceRupees * 100,
       })),
     fields: value.fields.filter((field) => field.key !== "" && field.value !== ""),
+    leave: value.leave.filter((row) => row.from !== "" || row.to !== "" || row.note !== ""),
   }));
 
 export const faqSchema = z.object({

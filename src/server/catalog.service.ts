@@ -154,6 +154,9 @@ export class CatalogService {
       registrationNo?: string;
       about?: string;
       hours?: Record<string, [string, string] | string[] | null>;
+      breaks?: Record<string, [string, string] | string[] | null>;
+      leave?: { from: string; to: string; note?: string }[];
+      notes?: string;
       serviceIds: string[];
       newServices?: { name: string; durationMin: number; priceCents: number }[];
       fields?: { key: string; value: string }[];
@@ -219,6 +222,9 @@ export class CatalogService {
       registrationNo?: string;
       about?: string;
       hours?: Record<string, [string, string] | string[] | null>;
+      breaks?: Record<string, [string, string] | string[] | null>;
+      leave?: { from: string; to: string; note?: string }[];
+      notes?: string;
     },
   ) {
     const tenant = await this.tenants.get(viewer, tenantId);
@@ -335,25 +341,31 @@ export class CatalogService {
         priceCents: item.price_cents,
         category: item.category,
       })),
-      resources: resources.map((item) => ({
-        id: item.id,
-        name: item.name,
-        kind: item.kind,
-        capacity: item.capacity,
-        staffName: item.staff_name,
-        specialty: item.specialty,
-        registrationNo: item.registration_no,
-        roomNumber: item.room_number,
-        category: item.category,
-        floor: item.floor,
-        beds: item.beds,
-        meta: readResourceMeta(item.meta).fields,
-        about: readResourceMeta(item.meta).about,
-        hours: readResourceMeta(item.meta).hours,
-        serviceNames: presentNames(item.service_names),
-        serviceIds: presentNames(item.service_ids),
-        active: item.active !== false,
-      })),
+      resources: resources.map((item) => {
+        const meta = readResourceMeta(item.meta);
+        return {
+          id: item.id,
+          name: item.name,
+          kind: item.kind,
+          capacity: item.capacity,
+          staffName: item.staff_name,
+          specialty: item.specialty,
+          registrationNo: item.registration_no,
+          roomNumber: item.room_number,
+          category: item.category,
+          floor: item.floor,
+          beds: item.beds,
+          meta: meta.fields,
+          about: meta.about,
+          hours: meta.hours,
+          breaks: meta.breaks,
+          leave: meta.leave,
+          notes: meta.notes,
+          serviceNames: presentNames(item.service_names),
+          serviceIds: presentNames(item.service_ids),
+          active: item.active !== false,
+        };
+      }),
       classes: classes.map((item) => ({
         id: item.id,
         name: item.name,

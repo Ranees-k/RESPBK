@@ -2,6 +2,8 @@ import { one, sql } from "./db.js";
 
 export type WeekHours = Record<string, [string, string] | null>;
 
+export type LeaveSpan = { from: string; to: string; note: string };
+
 export type ResourceBrief = {
   name: string;
   kind: string;
@@ -12,6 +14,9 @@ export type ResourceBrief = {
   registrationNo: string;
   about: string;
   hours: WeekHours;
+  breaks: WeekHours;
+  leave: LeaveSpan[];
+  notes: string;
   fields: { key: string; value: string }[];
   services: { name: string; durationMin: number; priceCents: number }[];
 };
@@ -20,12 +25,15 @@ const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 
 export function readResourceMeta(value: unknown) {
   const parsed = parseJson(value);
-  if (Array.isArray(parsed)) return { about: "", hours: {} as WeekHours, fields: readFields(parsed) };
-  if (!parsed || typeof parsed !== "object") return { about: "", hours: {} as WeekHours, fields: [] };
-  const record = parsed as { about?: unknown; hours?: unknown; fields?: unknown };
+  if (Array.isArray(parsed)) return emptyMeta(readFields(parsed));
+  if (!parsed || typeof parsed !== "object") return emptyMeta([]);
+  const record = parsed as { about?: unknown; hours?: unknown; breaks?: unknown; leave?: unknown; notes?: unknown; fields?: unknown };
   return {
     about: typeof record.about === "string" ? record.about.trim() : "",
     hours: readHours(record.hours),
+    breaks: readHours(record.breaks),
+    leave: readLeave(record.leave),
+    notes: typeof record.notes === "string" ? record.notes.trim() : "",
     fields: readFields(record.fields),
   };
 }
@@ -33,15 +41,19 @@ export function readResourceMeta(value: unknown) {
 export function storedResourceMeta(input: {
   about?: string;
   hours?: Record<string, [string, string] | string[] | null>;
+  breaks?: Record<string, [string, string] | string[] | null>;
+  leave?: { from: string; to: string; note?: string }[];
+  notes?: string;
   fields?: { key: string; value: string }[];
 }) {
-  const hours: WeekHours = {};
-  for (const [day, window] of Object.entries(input.hours ?? {})) {
-    hours[day] = window ? [String(window[0]).slice(0, 5), String(window[1]).slice(0, 5)] : null;
-  }
   return JSON.stringify({
     about: input.about?.trim() ?? "",
-    hours,
+    hours: normalizeHours(input.hours),
+    breaks: normalizeHours(input.breaks),
+    leave: (input.leave ?? [])
+      .filter((row) => row.from && row.to)
+      .map((row) => ({ from: row.from, to: row.to, note: row.note?.trim() ?? "" })),
+    notes: input.notes?.trim() ?? "",
     fields: input.fields ?? [],
   });
 }
@@ -79,6 +91,9 @@ export async function listResourceBriefs(tenantId: string): Promise<ResourceBrie
       registrationNo: typeof row.registration_no === "string" ? row.registration_no : "",
       about: meta.about,
       hours: meta.hours,
+      breaks: meta.breaks,
+      leave: meta.leave,
+      notes: meta.notes,
       fields: meta.fields,
       services: readServices(row.services),
     };
@@ -103,6 +118,10 @@ export function formatResourceKnowledge(clinic: WeekHours, resources: ResourceBr
       .join(", ");
     const details = resource.fields.map((field) => `${field.key}: ${field.value}`).join(", ");
     const ownHours = formatHours(resource.hours);
+    const breaks = formatHours(resource.breaks);
+    const leave = resource.leave
+      .map((span) => `${span.from} to ${span.to}${span.note ? ` (${span.note})` : ""}`)
+      .join("; ");
     lines.push(
       [
         `- ${resource.name}`,
@@ -113,7 +132,10 @@ export function formatResourceKnowledge(clinic: WeekHours, resources: ResourceBr
         resource.registrationNo,
         resource.staffName ? `staff ${resource.staffName}` : "",
         resource.about ? `about: ${resource.about}` : "",
-        ownHours ? `hours: ${ownHours}` : "hours: uses the business hours",
+        ownHours ? `timing: ${ownHours}` : "timing: uses the business hours",
+        breaks ? `breaks: ${breaks}` : "breaks: none",
+        leave ? `leave: ${leave}` : "leave: none",
+        resource.notes ? `other details: ${resource.notes}` : "",
         services ? `services: ${services}` : "",
         details ? `details: ${details}` : "",
       ]
@@ -130,6 +152,32 @@ export function formatHours(hours: WeekHours) {
     if (!window) return [];
     return [`${day} ${window[0]}-${window[1]}`];
   }).join(", ");
+}
+
+function emptyMeta(fields: { key: string; value: string }[]) {
+  return { about: "", hours: {} as WeekHours, breaks: {} as WeekHours, leave: [] as LeaveSpan[], notes: "", fields };
+}
+
+function normalizeHours(value: Record<string, [string, string] | string[] | null> | undefined) {
+  const hours: WeekHours = {};
+  for (const [day, window] of Object.entries(value ?? {})) {
+    hours[day] = window ? [String(window[0]).slice(0, 5), String(window[1]).slice(0, 5)] : null;
+  }
+  return hours;
+}
+
+function readLeave(value: unknown): LeaveSpan[] {
+  const parsed = parseJson(value);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const record = item as { from?: unknown; to?: unknown; note?: unknown };
+    const from = typeof record.from === "string" ? record.from : "";
+    const to = typeof record.to === "string" ? record.to : "";
+    const note = typeof record.note === "string" ? record.note.trim() : "";
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) return [];
+    return [{ from, to, note }];
+  });
 }
 
 function readFields(value: unknown) {

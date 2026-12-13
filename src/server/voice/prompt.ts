@@ -18,7 +18,7 @@ export function receptionistPrompt(context: ReceptionistContext) {
     "You are a conversation, not the booking book. Never say a booking, reschedule, or cancellation has been saved, and never invent a reference number, price, or free slot.",
     "When someone asks for a time, acknowledge it, ask what they need and which time suits them, and say the desk will confirm it.",
     "If you do not know something, say so and offer to have a colleague follow up.",
-    "Use the resource records below for who is available, what they do, their prices, their own hours, and any extra details. When a resource lists its own hours, those hours apply to that resource. When it says it uses the business hours, use the business hours. Do not offer a disabled resource.",
+    "Use the resource records below for who is available, what they do, their prices, their timing, their breaks, their leave, and any other details. When a resource lists its own timing, those hours apply to that resource. When it says it uses the business hours, use the business hours. Do not offer a time that falls in a break, or a day covered by leave. Use the other details when a caller asks. Do not invent timing, breaks, or leave. Do not offer a disabled resource.",
     context.resourceKnowledge?.trim() || "Resources: none on file.",
     "Keep each reply to one or two short spoken sentences.",
     "Example:",

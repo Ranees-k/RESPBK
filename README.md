@@ -65,7 +65,7 @@ Set `PORT` if 4178 is taken. In production the process listens on `0.0.0.0` and 
 
 If `GEMINI_API_KEY` is unset, playground turns use demo mode. Demo replies call the same tools and database as Gemini and are labelled in the UI. Set `GEMINI_MODEL` to override `gemini-2.5-flash`.
 
-Every resource record includes its description, weekly hours, services, prices, and extra fields. The desk agent and the voice receptionist read that record. A blank day follows the business hours, and a disabled resource is not offered.
+Every resource record includes its description, timing, breaks, leave, other details, services, prices, and extra fields. The desk agent and the voice receptionist read that record. A blank timing day follows the business hours. A break, a leave date, and a disabled resource are not offered.
 
 The voice receptionist uses Gemini Live on the `/voice` socket namespace. It needs the same `GEMINI_API_KEY`. Optional: `GEMINI_LIVE_MODEL` (default `gemini-4-live`) and `GEMINI_LIVE_VOICE` (default `Kore`). The key is never sent to the browser.
 

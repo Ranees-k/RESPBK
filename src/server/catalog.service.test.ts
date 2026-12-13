@@ -146,6 +146,9 @@ describe("resource onboarding", () => {
       serviceIds: [serviceId],
       about: "Sees new patients in the morning.",
       hours: { mon: ["09:00", "13:00"], sun: null },
+      breaks: { mon: ["11:00", "11:30"] },
+      leave: [{ from: "2026-12-24", to: "2026-12-26", note: "Away" }],
+      notes: "Speaks Malayalam and English.",
       fields: [{ key: "Registration", value: "KAR-2" }],
     });
     const edited = (await catalog.catalog(viewer, tenantId)).resources.find((item) => item.id === created.id);
@@ -156,6 +159,9 @@ describe("resource onboarding", () => {
     expect(edited?.registrationNo).toBe("KAR-DEN-99999");
     expect(edited?.about).toBe("Sees new patients in the morning.");
     expect(edited?.hours).toEqual({ mon: ["09:00", "13:00"], sun: null });
+    expect(edited?.breaks).toEqual({ mon: ["11:00", "11:30"] });
+    expect(edited?.leave).toEqual([{ from: "2026-12-24", to: "2026-12-26", note: "Away" }]);
+    expect(edited?.notes).toBe("Speaks Malayalam and English.");
     expect(edited?.meta).toEqual([{ key: "Registration", value: "KAR-2" }]);
     expect(edited?.serviceIds).toEqual([serviceId]);
     expect(edited?.staffName).toBe("Dr. Ada");
