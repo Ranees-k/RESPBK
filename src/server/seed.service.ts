@@ -1,7 +1,8 @@
-import { ForbiddenException, Injectable } from "@nestjs/common";
-import { TERMINOLOGY, TOOL_NAMES, type Industry } from "../shared/industry.js";
+import { ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { resolveTerminology, TOOL_NAMES, type Industry, type TenantSetup } from "../shared/industry.js";
 import { one, sql, withTransaction, type Sql } from "./db.js";
 import { ensureDemoAccounts } from "./passwords.js";
+import { findTenant } from "./tenant.service.js";
 import { addDays, minutesOf, timeOf, todayInZone, weekdayIndex, zonedToUtc } from "./time.js";
 import { isStaff, type Viewer } from "./viewer.js";
 
@@ -51,7 +52,7 @@ export class SeedService {
     await ensureDemoAccounts();
   }
 
-  async create(viewer: Viewer, name: string, industry: Industry) {
+  async create(viewer: Viewer, name: string, industry: Industry, setup?: TenantSetup) {
     if (isStaff(viewer)) throw new ForbiddenException("Only the product owner can add a workspace");
     const owner = viewer.role === "super_admin" ? platformViewer() : viewer;
     await this.ensure(owner);
@@ -60,6 +61,7 @@ export class SeedService {
       `select id from users where owner_sub = $1 and stage = $2`,
       [owner.sub, owner.stage],
     );
+    const terms = resolveTerminology(industry, setup);
     const slug = `${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}-${Math.floor(Math.random() * 900 + 100)}`;
     const hours: Hours = {
       mon: ["09:00", "18:00"],
@@ -75,7 +77,8 @@ export class SeedService {
         name,
         slug,
         industry,
-        description: `${name} is a new ${TERMINOLOGY[industry].industryLabel.toLowerCase()} workspace.`,
+        setup: setup ?? null,
+        description: `${name} is a new ${terms.industryLabel.toLowerCase()} workspace.`,
         phone: "+91 80 4000 0000",
         email: "hello@example.com",
         address: "Add the street address",
@@ -89,11 +92,35 @@ export class SeedService {
       }),
     );
     await withTransaction(async (q) => {
-      const person = await staff(q, tenantId, "Alex Morgan", "manager", "Manager", "alex@example.com");
-      const resourceId = await resource(q, tenantId, person, "Alex Morgan", "staff", 1);
-      const serviceId = await service(q, tenantId, "Standard visit", "A standard appointment", 30, 100000, "General", [resourceId]);
-      void serviceId;
+      await staff(q, tenantId, "Desk manager", "manager", "Manager", "desk@example.com");
+      const kinds = terms.resourceKinds ?? [{ singular: terms.resource, plural: terms.resources }];
+      const ids: string[] = [];
+      for (const kind of kinds) {
+        ids.push(await resource(q, tenantId, null, `New ${kind.singular.toLowerCase()}`, kind.singular.toLowerCase(), 1));
+      }
+      await service(q, tenantId, terms.service, `A standard ${terms.service.toLowerCase()}`, 30, 100000, "General", ids);
     });
+    const rows = await this.list(viewer);
+    return rows.find((item) => item.id === tenantId) ?? rows[0];
+  }
+
+  async remove(viewer: Viewer, tenantId: string) {
+    if (viewer.role !== "super_admin") throw new ForbiddenException("Only the product owner can remove a workspace");
+    const tenant = await findTenant(viewer, tenantId);
+    if (!tenant) throw new NotFoundException("Workspace not found");
+    if (["ABC Dental Clinic", "Grand Horizon Hotel", "FitZone Gym"].includes(tenant.name)) {
+      throw new ForbiddenException("Sample workspaces stay on the desk");
+    }
+    await sql(`delete from appointments where tenant_id = $1`, [tenantId]);
+    await sql(`delete from tenants where id = $1`, [tenantId]);
+    return { ok: true };
+  }
+
+  async updateSetup(viewer: Viewer, tenantId: string, setup: TenantSetup) {
+    if (viewer.role !== "super_admin") throw new ForbiddenException("Only the product owner can set up a workspace");
+    const tenant = await findTenant(viewer, tenantId);
+    if (!tenant) throw new NotFoundException("Workspace not found");
+    await sql(`update tenants set setup = $2::jsonb where id = $1`, [tenantId, JSON.stringify(setup)]);
     const rows = await this.list(viewer);
     return rows.find((item) => item.id === tenantId) ?? rows[0];
   }
@@ -101,19 +128,19 @@ export class SeedService {
   async list(viewer: Viewer) {
     if (viewer.role === "super_admin") {
       await this.ensurePlatform();
-      return listTenants(`select id, name, slug, industry, timezone from tenants order by case industry when 'clinic' then 0 when 'hotel' then 1 when 'gym' then 2 else 3 end, name`);
+      return listTenants(`select id, name, slug, industry, timezone, setup from tenants order by case industry when 'clinic' then 0 when 'hotel' then 1 when 'gym' then 2 else 3 end, name`);
     }
     if (isStaff(viewer)) {
       await this.ensurePlatform();
       if (!viewer.homeTenantId) return [];
       return listTenants(
-        `select id, name, slug, industry, timezone from tenants where id = $1`,
+        `select id, name, slug, industry, timezone, setup from tenants where id = $1`,
         [viewer.homeTenantId],
       );
     }
     await this.ensure(viewer);
     return listTenants(
-      `select id, name, slug, industry, timezone
+      `select id, name, slug, industry, timezone, setup
        from tenants
        where owner_sub = $1 and stage = $2
        order by case industry when 'clinic' then 0 when 'hotel' then 1 when 'gym' then 2 else 3 end, created_at`,
@@ -133,9 +160,23 @@ function platformViewer(): Viewer {
   };
 }
 
+function readSetup(value: unknown): unknown {
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value) as unknown;
+    } catch {
+      return {};
+    }
+  }
+  return value ?? {};
+}
+
 async function listTenants(text: string, params: unknown[] = []) {
-  const rows = await sql<{ id: string; name: string; slug: string; industry: Industry; timezone: string }>(text, params);
-  return rows.map((row) => ({ ...row, terminology: TERMINOLOGY[row.industry] }));
+  const rows = await sql<{ id: string; name: string; slug: string; industry: Industry; timezone: string; setup: unknown }>(text, params);
+  return rows.map((row) => {
+    const setup = readSetup(row.setup);
+    return { ...row, setup, terminology: resolveTerminology(row.industry, setup) };
+  });
 }
 
 async function seedClinic(q: Sql, viewer: Viewer, userId: string) {
@@ -471,13 +512,14 @@ async function createTenant(
     greeting: string;
     agentName: string;
     tone: string;
+    setup?: TenantSetup | null;
   },
 ) {
   const tenant = await one<{ id: string }>(
     q,
-    `insert into tenants (owner_sub, stage, name, slug, industry, timezone)
-     values ($1, $2, $3, $4, $5, 'Asia/Kolkata') returning id`,
-    [viewer.sub, viewer.stage, input.name, input.slug, input.industry],
+    `insert into tenants (owner_sub, stage, name, slug, industry, timezone, setup)
+     values ($1, $2, $3, $4, $5, 'Asia/Kolkata', $6::jsonb) returning id`,
+    [viewer.sub, viewer.stage, input.name, input.slug, input.industry, JSON.stringify(input.setup ?? {})],
   );
   const tenantId = tenant!.id;
   await q(`insert into tenant_members (tenant_id, user_id, role) values ($1, $2, 'owner')`, [tenantId, userId]);

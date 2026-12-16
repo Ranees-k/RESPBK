@@ -36,7 +36,7 @@ create database meridian owner meridian;
 
 ## Tenancy
 
-Keep every tenant in this one database and in the `public` schema. A clinic, hotel, or gym is a row in `tenants`. Business tables already carry `tenant_id`. A manager or receptionist account is tied to one tenant, and the API refuses every other workspace. The super admin account can read every tenant and every customer.
+Keep every tenant in this one database and in the `public` schema. A clinic, hotel, or gym is a row in `tenants`. Business tables already carry `tenant_id`. A manager or receptionist account is tied to one tenant, and the API refuses every other workspace. The super admin account can read every tenant and every customer. Admin setup for a new workspace is stored on `tenants.setup`. A clinic starts as patients and doctors. A gym starts as customers, coaches, and personal trainers. `GET /api/tenants` returns those names, `POST /api/tenants` saves them with the workspace, and `PATCH /api/tenants/:tenantId/setup` updates them.
 
 A schema per tenant is a later option for one customer who needs a hard boundary, not the layout for every workspace. Separate schemas mean every migration runs once per tenant, pooled connections must switch `search_path`, and the owner’s view across their workspaces becomes a union. If a contract later requires isolation, give that customer their own database and point one deployment at it. The tables stay the same.
 

@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
-import { TERMINOLOGY, type Industry, type Terminology } from "../shared/industry.js";
+import { resolveTerminology, type Industry, type Terminology } from "../shared/industry.js";
 import { sql } from "./db.js";
 import { isStaff, type Viewer } from "./viewer.js";
 
@@ -13,6 +13,7 @@ export type TenantRecord = {
   slug: string;
   industry: Industry;
   timezone: string;
+  setup: unknown;
 };
 
 @Injectable()
@@ -23,8 +24,8 @@ export class TenantService {
     return tenant;
   }
 
-  terminology(industry: Industry): Terminology {
-    return TERMINOLOGY[industry];
+  terminology(industry: Industry, setup?: unknown): Terminology {
+    return resolveTerminology(industry, setup);
   }
 }
 
@@ -32,7 +33,7 @@ export function isUuid(value: string) {
   return UUID.test(value);
 }
 
-const TENANT_COLUMNS = `id, owner_sub, stage, name, slug, industry, timezone`;
+const TENANT_COLUMNS = `id, owner_sub, stage, name, slug, industry, timezone, setup`;
 
 export async function findTenant(viewer: Viewer, tenantId: string) {
   if (!UUID.test(tenantId)) return null;

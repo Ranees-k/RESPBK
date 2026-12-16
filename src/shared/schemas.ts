@@ -1,11 +1,31 @@
 import { z } from "zod";
-import { INDUSTRIES, TOOL_NAMES } from "./industry.js";
+import { INDUSTRIES, MODULES, TOOL_NAMES } from "./industry.js";
+
+const setupLabel = z.string().trim().min(2, "Use at least 2 letters").max(40);
+
+export const entityKindSchema = z.object({
+  singular: setupLabel,
+  plural: setupLabel,
+});
+
+export const tenantSetupSchema = z.object({
+  customer: setupLabel,
+  customers: setupLabel,
+  resourceKinds: z.array(entityKindSchema).min(1, "Add at least one bookable role").max(6),
+  service: setupLabel,
+  services: setupLabel,
+  booking: setupLabel,
+  bookings: setupLabel,
+  team: setupLabel,
+  modules: z.array(z.enum(MODULES)).min(1, "Keep at least one module"),
+});
 
 export const uuidSchema = z.string().uuid();
 
 export const createTenantSchema = z.object({
   name: z.string().trim().min(2).max(80),
   industry: z.enum(INDUSTRIES),
+  setup: tenantSetupSchema.optional(),
 });
 
 export const loginSchema = z.object({

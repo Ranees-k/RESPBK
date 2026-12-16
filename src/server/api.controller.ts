@@ -5,6 +5,7 @@ import {
   appointmentSchema,
   assignSchema,
   createTenantSchema,
+  tenantSetupSchema,
   customerSchema,
   documentSchema,
   faqSchema,
@@ -95,7 +96,17 @@ export class ApiController {
   @Post("tenants")
   createTenant(@Req() req: AuthedRequest, @Body() body: unknown) {
     const input = parseBody(createTenantSchema, body);
-    return this.seed.create(req.viewer, input.name, input.industry);
+    return this.seed.create(req.viewer, input.name, input.industry, input.setup);
+  }
+
+  @Patch("tenants/:tenantId/setup")
+  updateSetup(@Req() req: AuthedRequest, @Param("tenantId") tenantId: string, @Body() body: unknown) {
+    return this.seed.updateSetup(req.viewer, tenantId, parseBody(tenantSetupSchema, body));
+  }
+
+  @Delete("tenants/:tenantId")
+  removeTenant(@Req() req: AuthedRequest, @Param("tenantId") tenantId: string) {
+    return this.seed.remove(req.viewer, tenantId);
   }
 
   @Get("tenants/:tenantId/overview")

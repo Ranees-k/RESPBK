@@ -80,7 +80,7 @@ export class CatalogService {
       await sql(
         `update customers set name = $3, phone = $4, email = $5, customer_type = $6, status = $7, tags = $8::jsonb, notes = $9
          where id = $1 and tenant_id = $2`,
-        [customerId, tenantId, input.name, input.phone ?? "", input.email ?? "", input.customerType || this.tenants.terminology(tenant.industry).customer, input.status ?? "active", JSON.stringify(input.tags ?? []), input.notes ?? ""],
+        [customerId, tenantId, input.name, input.phone ?? "", input.email ?? "", input.customerType || this.tenants.terminology(tenant.industry, tenant.setup).customer, input.status ?? "active", JSON.stringify(input.tags ?? []), input.notes ?? ""],
       );
       return this.customer(viewer, tenantId, customerId);
     }
@@ -88,7 +88,7 @@ export class CatalogService {
       sql,
       `insert into customers (tenant_id, name, phone, email, customer_type, status, tags, notes)
        values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8) returning id`,
-      [tenantId, input.name, input.phone ?? "", input.email ?? "", input.customerType || this.tenants.terminology(tenant.industry).customer, input.status ?? "active", JSON.stringify(input.tags ?? []), input.notes ?? ""],
+      [tenantId, input.name, input.phone ?? "", input.email ?? "", input.customerType || this.tenants.terminology(tenant.industry, tenant.setup).customer, input.status ?? "active", JSON.stringify(input.tags ?? []), input.notes ?? ""],
     );
     return this.customer(viewer, tenantId, created!.id);
   }

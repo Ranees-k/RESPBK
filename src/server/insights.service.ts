@@ -62,7 +62,7 @@ export class InsightsService {
     })).filter((item) => item.count > 0);
     const resolved = conversations.filter((item) => item.status === "resolved").length;
     return {
-      terminology: this.tenants.terminology(tenant.industry),
+      terminology: this.tenants.terminology(tenant.industry, tenant.setup),
       timezone: tz,
       cards: {
         customers: Number(customers[0]?.n ?? 0),

@@ -446,7 +446,7 @@ export class BookingService {
     }
     const name = input.customerName?.trim();
     if (!name) throw new BadRequestException("A customer name is required");
-    const term = this.tenants.terminology(tenant.industry);
+    const term = this.tenants.terminology(tenant.industry, tenant.setup);
     const created = await one<{ id: string }>(
       q,
       `insert into customers (tenant_id, name, phone, email, customer_type)
